@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c1a2e">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Deonix Desk</title>
+<style>
+* { box-sizing: border-box }
+:root { color-scheme: dark; color: var(--text); background: #0e141d; font: 15px system-ui, sans-serif; --card: #1c1c1e; --raised: #2c2c2e; --text: #fff; --muted: #aeaeb2; --line: #3a3a3c; --blue: #7ab2f5; --tint: #ffffff14; --tint-hover: #ffffff24; --button: #2a3a52; --button-hover: #344863; --button-line: #435a7b; --main: #3a5784; --main-hover: #45669a; --main-line: #5c7fb3; --chevron: path("M1.83 0.88A0.85 0.85 0 0 0 0.67 2.12L5.42 6.62A0.85 0.85 0 0 0 6.58 6.62L11.33 2.12A0.85 0.85 0 0 0 10.17 0.88L6 4.83Z"); --ease: cubic-bezier(.22, .7, .25, 1) }
+html { scrollbar-gutter: stable }
+html:has(dialog[open]) { overflow: hidden }
+body { margin: 0 }
+[hidden] { display: none !important }
+header { color: var(--text); height: 64px; padding: 0 26px; display: flex; align-items: center; justify-content: space-between; gap: 20px }
+.brand { white-space: nowrap; font-size: 20px; font-weight: 700; margin-right: auto }
+.account { display: flex; gap: 14px; align-items: center; min-width: 0 }
+.account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+main { max-width: 1760px; margin: auto; padding: 24px 24px 64px }
+/* Под кнопкой в углу внизу страницы всегда остаётся свободная полоса. */
+#appearance { position: fixed; z-index: 5; right: 24px; bottom: 14px; padding: 7px 13px; font-size: 14px; box-shadow: 0 4px 14px #0006 }
+button, input { font: inherit }
+button { cursor: pointer; border: 1px solid var(--button-line); background: var(--button); color: #eaf1fb; font-weight: 500; border-radius: 12px; padding: 8px 15px; transition: background-color .2s, border-color .2s, color .2s, opacity .2s, scale .2s }
+button:active:enabled { scale: .97 }
+#tasks button:active, .board button:active, .sheet button:active, .link:active { scale: none }
+button:hover:enabled { background: var(--button-hover) }
+button[aria-pressed=true] { border-color: var(--blue) }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+button:disabled { opacity: .55; cursor: default }
+form > button + button { margin-left: 8px }
+#navigation > button, #query button { min-height: 41px }
+.primary { background: var(--main); border-color: var(--main-line); color: #fff }
+.primary:hover:enabled { background: var(--main-hover) }
+.card { background: rgb(27 28 32 / .88); border: 0; border-radius: 22px; overflow: hidden; min-width: 0 }
+.login { margin: 5vh auto 0; max-width: 440px; padding: 28px }
+h1, h2, h3, p { margin-top: 0 }
+h1 { font-size: 27px; margin-bottom: 8px }
+h2 { font-size: 22px; overflow-wrap: anywhere }
+p, label { line-height: 1.55 }
+.hint, .muted { color: var(--muted) }
+label { display: block; font-weight: 600; margin-top: 22px }
+input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; margin: 7px 0 13px }
+details { margin-top: 20px; interpolate-size: allow-keywords }
+details::details-content { height: 0; opacity: 0; overflow: clip; transition: height .3s ease, opacity .3s ease, content-visibility .3s allow-discrete }
+details[open]::details-content { height: auto; opacity: 1 }
+summary::before { content: ""; flex: none; width: 7px; height: 7px; border: solid; border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .3s ease }
+[open] > summary::before { transform: rotate(45deg) }
+summary { display: flex; align-items: center; gap: 10px; list-style: none; cursor: pointer; color: var(--blue); width: max-content; max-width: 100%; border-radius: 6px }
+summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+details ol { margin: 12px 0; padding-left: 22px; line-height: 1.55 }
+details li { margin-bottom: 9px }
+details li button { display: block; margin-top: 7px }
+.mobile-client #open-token-page { display: none }
+.check { display: flex; align-items: center; gap: 9px; margin: 14px 0 6px }
+.check input { width: auto; margin: 0 }
+#card-files, #card-comments { margin-top: 24px }
+#comment-form form { margin-bottom: 18px }
+.manage-templates { margin: 0 0 14px; padding: 7px 13px; font-size: 14px }
+#more-comments { margin-top: 10px }
+.layout { display: grid; grid-template-columns: minmax(250px, 2fr) minmax(320px, 3fr); gap: 18px; align-items: start }
+.toolbar, .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px }
+.toolbar { flex-wrap: wrap }
+.toolbar h2 { overflow-wrap: normal; margin: 0 auto 0 0; font-size: clamp(17px, 2.1vw, 22px) }
+.toolbar button { flex: none; padding: 7px 13px; font-size: 14px }
+fieldset { border: 1px solid var(--line); border-radius: 12px; margin: 14px 0 0 }
+legend { color: var(--muted); padding: 0 6px }
+.status-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 4px 12px; max-height: 200px; overflow: auto; overscroll-behavior: contain }
+.status-options + button { margin-top: 12px }
+fieldset .hint { margin: 0 0 8px; font-size: 13px }
+.status-options label { display: flex; align-items: center; gap: 7px; margin: 0; font-weight: normal }
+.status-options input { order: -1; flex: none; width: auto; margin: 4px 0 }
+#back-to-list { display: none }
+.pager { border-top: 1px solid var(--line); font-size: 13px }
+#tasks button { background: none; color: var(--text); border: 0; border-top: 1px solid var(--line); border-radius: 0; display: block; width: 100%; text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
+#tasks button:hover:enabled { background: #242426 }
+#tasks button[aria-pressed=true] { background: var(--raised); box-shadow: inset 3px 0 var(--blue) }
+.issue-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 9px; font-size: 13px; margin-bottom: 4px; color: var(--muted) }
+.key { font: 600 1em ui-monospace, Menlo, Consolas, monospace; color: var(--blue) }
+.chip { background: var(--raised); color: #fff; border-radius: 999px; padding: 2px 10px }
+[aria-pressed=true] .chip { background: var(--line) }
+.chip.indeterminate { background: #24384d }
+.chip.done { background: #17351f }
+.detail.card { overflow: auto }
+.detail { padding: 24px 26px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 15px; margin-bottom: 24px }
+dt { color: var(--muted) }
+dd { margin: 0 }
+#description { white-space: pre-wrap; max-width: 110ch; line-height: 1.6 }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 }
+#issue-actions { margin: 4px 0 22px }
+#navigation { margin: 0 0 16px }
+#navigation > button:not(.primary, .caret) { background: none; border-color: transparent }
+#navigation > button:not(.primary, .caret):hover { background: var(--tint) }
+#navigation > button[aria-pressed=true]:not(.primary, .caret) { background: var(--tint-hover); border-color: transparent; font-weight: 600 }
+#query { display: flex; gap: 8px; align-items: center; flex: 1 1 360px }
+#query input { margin: 0; background: var(--card) }
+::placeholder { color: #8e8e93; opacity: 1 }
+dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 0; overflow: hidden }
+dialog[open] { display: flex }
+dialog { flex-direction: column }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 16px 12px 22px }
+.dialog-head h2 { margin: 0 }
+#operation-close { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: var(--raised); color: var(--muted) }
+#operation-close:hover:enabled { background: var(--line); color: var(--text) }
+#operation-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 4px 22px 22px }
+#operation-error { margin: 0; padding: 0 22px 18px }
+.search { margin: 0 0 12px }
+.group { margin: 16px 0 6px; font-size: 13px; color: var(--muted) }
+.rows { background: var(--raised); border-radius: 14px; overflow: hidden }
+.board { display: flex; align-items: center }
+.board + .board { border-top: 1px solid var(--line) }
+.board button { background: none; border-radius: 0; border: 0 }
+.board button:hover:enabled { background: var(--line) }
+.board button:focus-visible { outline-offset: -2px }
+.board-open { flex: 1; min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text); text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
+.board-open small { flex: none }
+label input, label select, label textarea { font-weight: normal }
+.star { font-size: 19px; line-height: 1; padding: 11px 14px; color: var(--muted) }
+.star[aria-pressed=true] { color: #ffd60a }
+.wide { width: 100%; margin-top: 12px }
+.on-dashboard main { max-width: 2000px }
+#dashboard { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 20px; align-items: start }
+#dashboard-list { display: grid; gap: 4px }
+#dashboard-list button { background: none; color: var(--muted); border: 0; border-radius: 10px; text-align: left; overflow-wrap: anywhere }
+#dashboard-list button:hover:enabled { background: var(--card) }
+#dashboard-list button[aria-pressed=true] { background: var(--tint); color: var(--text); font-weight: 600 }
+.dashboard-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px }
+.dashboard-head h1 { font-size: 23px; margin: 0; overflow-wrap: anywhere }
+#dashboard-grid { display: grid; grid-template-columns: var(--columns, 1fr); gap: 16px; align-items: start }
+.dashboard-column { display: grid; gap: 16px; min-width: 0 }
+.gadget-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--line) }
+.gadget h3 { margin: 3px 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere }
+.pin { flex: none; font-size: 12px; padding: 4px 10px }
+#home { margin-top: 18px; transition: margin-top .55s var(--ease) }
+.split ~ #home { margin-top: 64px }
+#home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 18px; align-items: start }
+@media (min-width: 721px) {
+  .with-home .layout:not(.split) #tasks { max-height: max(300px, 46vh); overflow: auto; overscroll-behavior: contain }
+  /* С открытой задачей список и карточка стоят рядом, как два окна одной высоты. */
+  .layout > section { interpolate-size: allow-keywords; height: auto; transition: height .55s var(--ease) }
+  .split > section { height: max(420px, calc(100vh - 206px)) }
+  .task-list { display: flex; flex-direction: column }
+  .split #tasks { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain }
+}
+.gadget-body { padding: 14px 16px; font-size: 14px }
+.gadget-body > :last-child { margin-bottom: 0 }
+.gadget .error { margin: 0; background: #3a1d1c; border-radius: 10px; padding: 10px 12px }
+.link { color: var(--blue); background: none; border: 0; border-radius: 4px; padding: 0; text-align: left; overflow-wrap: anywhere }
+.link:hover:enabled { background: none; text-decoration: underline }
+.table-scroll { overflow: auto; max-height: 480px; margin-bottom: 10px }
+table { border-collapse: collapse; width: 100% }
+th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-size: 13px; font-weight: 600; text-align: left; box-shadow: inset 0 -1px var(--line) }
+th, td { padding: 8px 10px 8px 0; vertical-align: top }
+td { border-bottom: 1px solid #2c2c2e }
+.issue-table td:nth-child(2) { white-space: nowrap }
+.issue-table .chip { display: inline-block; font-size: 12px; white-space: nowrap }
+.summary-cell { min-width: 220px }
+.gadget { container-type: inline-size }
+@container (max-width: 460px) { .gadget .plot text { font-size: 17px } }
+.nowrap { white-space: nowrap }
+.stats-table td:nth-child(1) { width: 38% }
+.stats-table td:nth-child(2) { width: 90px }
+.stats-table tr:last-child td { font-weight: 600; border-bottom: 0 }
+.matrix-table td:not(:first-child), .matrix-table th:not(:first-child) { text-align: right }
+.priority { display: inline-flex; gap: 6px; align-items: center }
+.priority svg { flex: none }
+.share { display: flex; align-items: center; gap: 12px }
+.share i, .sla i { flex: 1; height: 6px; border-radius: 4px; background: var(--raised); overflow: hidden }
+.share b, .sla b { display: block; height: 100%; background: #5b7fb5; border-radius: 4px }
+.share span { min-width: 38px; text-align: right }
+.type-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: #fff; font-size: 12px; font-weight: 700 }
+.sla-row { display: flex; align-items: center; gap: 6px; min-width: 130px }
+.sla { flex: 1; font-size: 12px }
+.sla span { display: block; background: #2f5fc4; color: #fff; border-radius: 4px 4px 0 0; padding: 1px 6px; text-align: center }
+.sla.breached span { background: #b5402a }
+.sla i { display: block; border-radius: 0 0 4px 4px; background: #8e8e93 }
+.sla-row > span { width: 14px }
+.donut { display: block; width: 100%; max-width: 320px; margin: 0 auto 14px }
+.slice { stroke: var(--card); stroke-width: 1.5 }
+.slice:hover { opacity: .82 }
+.pie-title { margin: 0 0 8px }
+.legend { list-style: none; margin: 0 0 10px; padding: 0 }
+.legend li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line) }
+.legend .count { margin-left: auto }
+.legend.inline { display: flex; flex-wrap: wrap; gap: 4px 18px }
+.legend.inline li { border: 0; padding: 2px 0 }
+.swatch { flex: none; width: 14px; height: 14px; border-radius: 3px }
+.plot { display: block; width: 100%; overflow: visible; margin-bottom: 8px }
+.plot text { fill: var(--muted); font-size: 12px }
+.grid { stroke: #2c2c2e }
+.axis { stroke: #545458 }
+.line { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.between { fill: #b3df72; opacity: .12 }
+.hit { fill: transparent }
+.hit:hover { fill: #ffffff12 }
+::-webkit-scrollbar { width: 12px; height: 12px }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
+::-webkit-scrollbar-thumb { background: #545458; background-clip: padding-box; border: 3px solid transparent; border-radius: 999px }
+::-webkit-scrollbar-thumb:hover { background-color: #7c7c80 }
+dialog::backdrop { background: #000000a6 }
+textarea, select { display: block; width: 100%; margin: 6px 0 12px; padding: 10px 14px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
+/* Стрелка стоит от правого края на том же расстоянии, что текст от левого. */
+select:not([multiple]) { cursor: pointer; appearance: none; transition: background-color .2s, border-color .2s; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-position: right 20px center, right 14px center; background-size: 6px 6px; background-repeat: no-repeat }
+select:not([multiple]):hover:enabled { background-color: #37373a }
+@supports (appearance: base-select) {
+  select:not([multiple]), ::picker(select) { appearance: base-select }
+  select:not([multiple]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; background-image: none }
+  select::picker-icon { content: ""; flex: none; box-sizing: border-box; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; width: 12px; height: 8px; background: var(--muted); clip-path: var(--chevron); transition: transform .25s var(--ease) }
+  select:open::picker-icon { transform: rotate(180deg) }
+  ::picker(select) { width: anchor-size(width); max-height: 340px; margin: 6px 0; padding: 6px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 14px; background: #232326; color: var(--text); box-shadow: 0 14px 40px #00000090; opacity: 0; translate: 0 -8px; transition: opacity .25s ease, translate .25s var(--ease), display .25s allow-discrete, overlay .25s allow-discrete }
+  /* Safari не понимает ::picker(select):popover-open, и список открывался невидимым. */
+  select:open::picker(select) { opacity: 1; translate: none }
+  @starting-style { select:open::picker(select) { opacity: 0; translate: 0 -8px } }
+  option { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 10px; border-radius: 9px; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: background-color .15s }
+  option:hover, option:focus-visible { background: var(--tint); outline: none }
+  option:checked { color: var(--blue); font-weight: 600 }
+  option::checkmark { content: ""; order: 1; flex: none; width: 6px; height: 11px; margin: -3px 5px 0 auto; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+}
+.suggest { position: fixed; inset: auto; margin: 0; max-height: 300px; padding: 6px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 14px; background: #232326; color: var(--text); box-shadow: 0 14px 40px #00000090; font-weight: 400; opacity: 0; translate: 0 -8px; transition: opacity .25s ease, translate .25s var(--ease), display .25s allow-discrete, overlay .25s allow-discrete }
+.suggest:popover-open { opacity: 1; translate: none }
+@starting-style { .suggest:popover-open { opacity: 0; translate: 0 -8px } }
+.suggest div { padding: 9px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere }
+.suggest div:hover, .suggest [aria-selected=true] { background: var(--tint-hover) }
+dialog label { margin-top: 12px }
+#comment-list article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
+.file-name { flex: 1 1 150px; overflow-wrap: anywhere }
+#operation-body img { max-width: 100%; max-height: 65vh; object-fit: contain }
+.attachment-text { white-space: pre-wrap; overflow-wrap: anywhere }
+/* Появляется с задержкой, чтобы не мелькать, когда задача открывается быстро. */
+.busy { display: grid; justify-items: center; gap: 16px; margin: 0; padding: 56px 0; text-align: center; animation: appear .2s .35s backwards }
+.busy::before { content: ""; width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: spin .8s linear infinite }
+@keyframes appear { from { opacity: 0 } }
+@keyframes spin { to { transform: rotate(1turn) } }
+@keyframes rise { from { opacity: 0; translate: 0 10px } }
+#workspace, #home, #dashboard, #timesheet, #login { animation: rise .45s var(--ease) }
+#issue { transition: opacity .22s ease }
+#issue.leaving { opacity: 0 }
+#issue > * { animation: rise .55s var(--ease) backwards }
+#issue > :nth-child(n+3) { animation-delay: .06s }
+#issue > :nth-child(n+4) { animation-delay: .12s }
+#issue > :nth-child(n+6) { animation-delay: .18s }
+#issue > :nth-child(n+8) { animation-delay: .24s }
+.gadget-body > *, #operation-body > *, #comment-list > *, #card-file-list > *, #tasks.fresh > * { animation: rise .4s var(--ease) backwards }
+#tasks.fresh > :nth-child(n+2) { animation-delay: 35ms }
+#tasks.fresh > :nth-child(n+3) { animation-delay: 70ms }
+#tasks.fresh > :nth-child(n+4) { animation-delay: 105ms }
+#tasks.fresh > :nth-child(n+5) { animation-delay: 140ms }
+#tasks.fresh > :nth-child(n+6) { animation-delay: 175ms }
+#tasks.fresh > :nth-child(n+7) { animation-delay: 210ms }
+#tasks.fresh > :nth-child(n+8) { animation-delay: 245ms }
+dialog { opacity: 0; translate: 0 14px; transition: opacity .28s ease, translate .28s ease, display .28s allow-discrete, overlay .28s allow-discrete }
+dialog[open] { opacity: 1; translate: none }
+dialog::backdrop { opacity: 0; transition: opacity .28s ease, display .28s allow-discrete, overlay .28s allow-discrete }
+dialog[open]::backdrop { opacity: 1 }
+@starting-style {
+  dialog[open] { opacity: 0; translate: 0 14px }
+  dialog[open]::backdrop { opacity: 0 }
+}
+#toast { position: fixed; inset: auto 0 26px; width: max-content; max-width: calc(100% - 30px); margin: 0 auto; padding: 12px 20px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--text); opacity: 0; translate: 0 14px; transition: opacity .2s ease, translate .2s ease, display .2s allow-discrete, overlay .2s allow-discrete }
+#toast:popover-open { opacity: 1; translate: none }
+@starting-style { #toast:popover-open { opacity: 0; translate: 0 14px } }
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .25s ease, opacity .25s ease }
+.fold > div { min-height: 0; overflow: hidden }
+.fold.open { grid-template-rows: 1fr; opacity: 1 }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px }
+.form-row + .hint { margin: 0; font-size: 13px }
+form > details + button { margin-top: 20px }
+.extra { padding: 0 3px 3px }
+
+/* Фон. Движутся готовые слои, поэтому перерисовывать страницу не нужно. */
+.backdrop { position: absolute; inset: 0; display: block; overflow: hidden; background: #0e141d; pointer-events: none }
+#backdrop { position: fixed; z-index: -1; transition: opacity .2s ease }
+#backdrop.faded { opacity: 0 }
+.backdrop i { display: none; position: absolute; animation: 34s ease-in-out infinite alternate }
+.backdrop.still i, .backdrop.idle i { animation-play-state: paused }
+[data-bg=glow] i { display: block; width: 78%; height: 110%; border-radius: 50% }
+[data-bg=glow] i:nth-child(1) { left: -22%; top: -42%; background: radial-gradient(closest-side, #2458b066, #2458b000); animation-name: drift-1 }
+[data-bg=glow] i:nth-child(2) { right: -24%; top: -14%; background: radial-gradient(closest-side, #5d3f9e57, #5d3f9e00); animation-name: drift-2; animation-duration: 43s }
+[data-bg=glow] i:nth-child(3) { left: 14%; bottom: -62%; background: radial-gradient(closest-side, #14777a4d, #14777a00); animation-name: drift-3; animation-duration: 38s }
+@keyframes drift-1 { to { transform: translate(34%, 22%) scale(1.15) } }
+@keyframes drift-2 { to { transform: translate(-32%, 26%) scale(.9) } }
+@keyframes drift-3 { to { transform: translate(26%, -24%) scale(1.2) } }
+[data-bg=gradient] i:first-child { display: block; inset: 0 -200% 0 0; background: linear-gradient(100deg, #0e1f3f, #241a45 33%, #0d333d 66%, #0e1f3f); animation-name: slide; animation-duration: 70s }
+@keyframes slide { to { transform: translateX(-66.6%) } }
+[data-bg=dots] i:first-child, [data-bg=grid] i:first-child { display: block; inset: -32px; animation: pattern 14s linear infinite }
+[data-bg=dots] { background: linear-gradient(155deg, #0e2140, #0e141d 60%) }
+[data-bg=grid] { background: linear-gradient(155deg, #1b1a3d, #0e141d 60%) }
+[data-bg=dots] i:first-child { background: radial-gradient(circle, #ffffff40 1.3px, transparent 1.8px) 0 0 / 32px 32px }
+[data-bg=grid] i:first-child { background: linear-gradient(#ffffff1c 1px, transparent 1px) 0 0 / 32px 32px, linear-gradient(90deg, #ffffff1c 1px, transparent 1px) 0 0 / 32px 32px }
+@keyframes pattern { to { transform: translate(32px, 32px) } }
+.bg-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 4px 0 8px }
+.bg-choices button { padding: 0 0 9px; border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--raised); color: var(--text); font-size: 14px }
+.bg-choices button[aria-pressed=true] { border-color: var(--blue) }
+.bg-choices .backdrop { position: relative; height: 92px; margin-bottom: 9px }
+
+.sheet-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px }
+.sheet-bar h1 { font-size: 23px; margin: 0 8px; min-width: 190px; text-align: center }
+.sheet-bar button { padding: 7px 12px; font-size: 14px }
+.sheet-bar .arrow { width: 36px; padding: 7px 0 }
+.sheet-hours { min-width: 168px; min-height: 26px; margin: 0 6px 0 auto; font-weight: 600 }
+.sheet-hours i { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: var(--raised); overflow: hidden }
+.sheet-hours b { display: block; height: 100%; width: 0; background: var(--blue); border-radius: 3px; transition: width .4s ease }
+#sheet-scroll { overflow: auto; max-height: calc(100vh - 252px); min-height: 180px; overscroll-behavior: contain; transition: opacity .2s ease }
+/* Быстрая загрузка проходит незаметно, долгая слегка приглушает содержимое. */
+#tasks { transition: opacity .3s ease }
+.loading #sheet-scroll, #tasks.loading { opacity: .65; transition-delay: .4s }
+#sheet-scroll { animation: rise .45s var(--ease) }
+.joined { display: flex }
+.sheet-bar .joined button:first-child { border-radius: 12px 0 0 12px }
+.sheet-bar .joined .caret { border-left: 0; border-radius: 0 12px 12px 0; padding: 7px 13px }
+.joined .caret::after { margin-left: 0 }
+.sheet { table-layout: fixed; width: 100%; min-width: 1370px; border-collapse: separate; border-spacing: 0; font-size: 14px }
+.col-issue { width: clamp(250px, 21vw, 460px) }
+.col-sum { width: 86px }
+.sheet th, .sheet td { padding: 0; height: 52px; text-align: center; vertical-align: middle; border-bottom: 1px solid #2c2c2e; background: var(--card); box-shadow: none; transition: background-color .15s }
+.sheet thead th { top: 0; z-index: 2; height: 56px; font-size: 15px }
+.sheet th small { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 400 }
+.sheet .sheet-issue { position: sticky; left: 0; z-index: 1; padding: 0 14px; text-align: left; font-size: 14px; color: var(--text); box-shadow: inset -1px 0 #2c2c2e }
+.sheet thead .sheet-issue { z-index: 3 }
+.sheet .sheet-sum { font-size: 14px; font-weight: 600 }
+.sheet tfoot th, .sheet tfoot td { position: sticky; bottom: 0; z-index: 2; border: 0; border-top: 1px solid var(--line); font-weight: 600 }
+.sheet tfoot .sheet-issue { z-index: 3 }
+.sheet-name { display: flex; align-items: center; gap: 12px; font-weight: 400 }
+.sheet-name .type-mark { flex: none; width: 22px; height: 22px; border-radius: 6px }
+.sheet-name > div { min-width: 0; padding: 7px 0; line-height: 1.35 }
+.sheet-name div > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
+.sheet-name .link { font-size: 13px }
+.sheet .off { background: #242427 }
+.sheet .holiday { background: #3a2022 }
+.sheet thead .holiday { color: #ff8a80 }
+.sheet tbody tr:hover > * { background: #262629 }
+.sheet tbody tr:hover > .off { background: #2d2d31 }
+.sheet tbody tr:hover > .holiday { background: #45272a }
+.sheet .today { box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue) }
+.sheet thead .today { color: var(--blue); box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue), inset 0 2px var(--blue) }
+.sheet tfoot .today { box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue), inset 0 -2px var(--blue) }
+.sheet td button { display: block; width: calc(100% - 6px); max-width: 64px; height: 34px; margin: auto; padding: 0; border-color: transparent; border-radius: 9px; background: none; color: var(--text) }
+.sheet td .filled { background: #2a4f80; font-weight: 600 }
+.sheet td .filled:hover { background: #35629d }
+.sheet td .empty { color: transparent }
+.sheet td .empty:hover { background: #ffffff1a; color: var(--muted) }
+.sheet td button:focus-visible { outline-offset: -2px }
+.sheet tfoot .full { color: #6fd48b }
+.sheet tfoot .short { color: #ffb340 }
+.caret::after { content: ""; display: inline-block; width: 12px; height: 8px; margin: 0 0 1px 9px; background: currentColor; clip-path: var(--chevron); transition: transform .2s ease }
+.caret[aria-expanded=true]::after { transform: rotate(180deg) }
+#menu { position: fixed; inset: auto; margin: 0; min-width: 200px; padding: 6px; border: 1px solid var(--line); border-radius: 16px; background: #232326; color: var(--text); box-shadow: 0 14px 40px #00000090; opacity: 0; translate: 0 -8px; transition: opacity .22s ease, translate .22s var(--ease), display .22s allow-discrete, overlay .22s allow-discrete }
+#menu:popover-open { opacity: 1; translate: none }
+@starting-style { #menu:popover-open { opacity: 0; translate: 0 -8px } }
+#menu button { display: block; width: 100%; text-align: left; background: none; border-color: transparent; border-radius: 10px; padding: 10px 14px }
+#menu button:hover { background: var(--tint) }
+#periods { position: fixed; inset: auto; width: min(560px, calc(100% - 24px)); max-height: min(75vh, 640px); overflow: auto; margin: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px #000000a0; opacity: 0; translate: 0 -10px; transition: opacity .28s ease, translate .28s ease, display .28s allow-discrete, overlay .28s allow-discrete }
+#periods:popover-open { opacity: 1; translate: none }
+@starting-style { #periods:popover-open { opacity: 0; translate: 0 -10px } }
+#periods h2 { font-size: 18px; margin-bottom: 6px }
+.period { padding: 14px 0; border-bottom: 1px solid var(--line) }
+.period.fresh { animation: rise .4s var(--ease) }
+#period-message.busy { min-height: 250px; align-content: center; padding: 0 }
+.period-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 38px }
+.period-head > :last-child:not(:nth-child(2)) { margin-left: auto }
+.badge { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--raised); color: var(--text) }
+.badge.ready { background: #0a3d70; color: #9dd0ff }
+.badge.waiting { background: #4a3510; color: #ffd08a }
+.badge.approved { background: #17402a; color: #86e3a3 }
+.ahead { color: #6fd48b }
+.behind, .warning { color: #ffb340 }
+.period-bar { display: block; height: 6px; margin: 8px 0; border-radius: 3px; background: var(--raised); overflow: hidden }
+.period-bar b { display: block; height: 100%; border-radius: 3px; background: var(--blue) }
+.period-foot { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; color: var(--muted) }
+#periods .actions { justify-content: space-between; margin: 14px 0 0 }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::backdrop, ::details-content, ::picker(select) { animation-duration: .01ms !important; transition-duration: .01ms !important }
+  .backdrop i { animation: none !important }
+  .busy::before { animation-duration: 3s !important }
+}
+.error { color: #ff6961; margin: 12px 0 0 }
+#list-message { margin: 0; padding: 0 14px 12px }
+@media (max-width: 720px) {
+  header { padding: 0 14px }
+  main { padding: 12px 12px 64px }
+  #appearance { right: 12px }
+  .layout { grid-template-columns: 1fr }
+  .detail { position: static; max-height: none }
+  .detail-open .task-list { display: none }
+  .layout:not(.detail-open) .detail { display: none }
+  .detail-open ~ #home { display: none }
+  #dashboard { grid-template-columns: minmax(0, 1fr) }
+  #dashboard-list { display: flex; flex-wrap: wrap }
+  #dashboard-grid { grid-template-columns: minmax(0, 1fr) }
+  #back-to-list { display: inline-block; margin-bottom: 12px }
+}
+</style>
+</head>
+<body>
+<div id="backdrop" class="backdrop" data-bg="plain" aria-hidden="true"><i></i><i></i><i></i></div>
+<header>
+  <div class="brand">Deonix Desk</div>
+  <div class="account" id="account" hidden><span id="name"></span><button id="logout">Отключиться</button></div>
+  <button id="appearance">Оформление</button>
+</header>
+<main>
+  <section class="login card" id="login">
+    <h1>Подключение к Jira</h1>
+    <form id="connect" autocomplete="off">
+      <label for="server">Адрес Jira</label>
+      <select id="server"></select>
+      <input id="new-server" aria-label="Новый адрес Jira" placeholder="jira.example.com" maxlength="500" spellcheck="false" autocomplete="off" hidden>
+      <button type="button" id="forget-server">Забыть адрес</button>
+      <label for="token">Персональный токен Jira</label>
+      <input id="token" type="password" maxlength="4096" spellcheck="false" autocomplete="off">
+      <label class="check" id="remember-row" hidden><input id="remember" type="checkbox"> Запомнить токен</label>
+      <p class="hint" id="remember-hint" hidden>Токен сохранится в файле, зашифрованном средствами <span id="system-name">Windows</span>. Прочитать его можно только под вашей учётной записью на этом компьютере.</p>
+      <button class="primary" id="connect-button">Подключиться</button>
+      <p class="error" id="login-error" role="alert" hidden></p>
+      <details id="token-help">
+        <summary>Как получить токен</summary>
+        <ol>
+          <li>Если Jira открывается только через VPN, подключите его.</li>
+          <li>Откройте страницу токенов и войдите в Jira под своей учётной записью.
+            <button type="button" id="open-token-page">Открыть страницу токенов</button></li>
+          <li>Нажмите «Создать токен» (Create token), введите название, например Deonix Desk, и при желании срок действия.</li>
+          <li>Сразу скопируйте токен: Jira показывает его только один раз. Вставьте его в поле выше.</li>
+        </ol>
+        <p class="hint">Страница не открылась? В Jira нажмите на свой аватар справа вверху, выберите «Профиль» и раздел Personal access tokens. Если раздела нет, обратитесь к администратору Jira. Когда срок токена закончится, создайте новый.</p>
+      </details>
+    </form>
+  </section>
+  <nav class="actions" id="navigation" hidden aria-label="Работа с задачами">
+    <button id="mine" aria-pressed="true">Мои задачи</button>
+    <button id="dashboards">Рабочий стол</button>
+    <button id="timesheet-open">Табель</button>
+    <button id="boards">Доски</button>
+    <form id="query"><input id="jql" aria-label="Ключ задачи, текст или запрос JQL" placeholder="Ключ задачи, текст или запрос JQL" maxlength="3500" required><button>Найти</button></form>
+    <button id="new-issue" class="primary">Создать задачу</button>
+    <button id="more" class="caret">Ещё</button>
+  </nav>
+  <p class="error" id="notice" role="alert" hidden></p>
+  <section id="dashboard" hidden aria-label="Рабочий стол">
+    <nav id="dashboard-list" aria-label="Рабочие столы"></nav>
+    <div class="dashboard-page">
+      <div class="dashboard-head"><h1 id="dashboard-title">Рабочий стол</h1><button id="dashboard-refresh">Обновить</button></div>
+      <p id="dashboard-message" role="status" hidden></p>
+      <div id="dashboard-grid"></div>
+    </div>
+  </section>
+  <section id="timesheet" hidden aria-label="Табель">
+    <div class="sheet-bar">
+      <button id="sheet-prev" class="arrow" aria-label="Предыдущий месяц" title="Предыдущий месяц">‹</button>
+      <h1 id="sheet-title" aria-live="polite">Табель</h1>
+      <button id="sheet-next" class="arrow" aria-label="Следующий месяц" title="Следующий месяц">›</button>
+      <button id="sheet-now">Текущий месяц</button>
+      <button id="sheet-refresh">Обновить</button>
+      <div class="sheet-hours"><span id="sheet-total"></span><i><b id="sheet-progress"></b></i></div>
+      <div class="joined"><button id="period-send">Отправить текущий период</button><button id="periods-open" class="caret" aria-expanded="false" aria-controls="periods" aria-label="Недавние периоды" title="Недавние периоды"></button></div>
+      <button id="sheet-log" class="primary">Списать время</button>
+    </div>
+    <p id="sheet-message" role="status" hidden></p>
+    <div id="sheet-scroll" class="card" hidden><table id="sheet-table" class="sheet"></table></div>
+  </section>
+  <section class="layout" id="workspace" hidden>
+    <section class="card task-list" aria-label="Список задач">
+      <div class="toolbar"><h2 id="list-title">Мои задачи</h2><button id="filters">Фильтры</button><button id="sort">Сортировка</button><button id="refresh">Обновить</button></div>
+      <p id="list-message" role="status" hidden></p>
+      <div id="tasks"></div>
+      <div class="pager"><button id="prev" disabled>Назад</button><span id="range" aria-live="polite"></span><button id="next" disabled>Далее</button></div>
+    </section>
+    <section class="card detail" id="detail" aria-label="Карточка задачи">
+      <button id="back-to-list">← К списку</button>
+      <p id="detail-message" class="muted" role="status">Выберите задачу из списка.</p>
+      <article id="issue" hidden>
+        <p id="issue-key" class="key"></p>
+        <h2 id="summary" tabindex="-1"></h2>
+        <dl id="metadata"></dl>
+        <div class="actions" id="issue-actions"></div>
+        <p id="action-message" role="status"></p>
+        <h3>Описание</h3>
+        <p id="description"></p>
+        <section id="card-files" hidden aria-label="Вложения">
+          <h3>Вложения</h3>
+          <div id="card-file-list"></div>
+          <p id="file-message" role="status" hidden></p>
+        </section>
+        <section id="card-comments" aria-label="Комментарии">
+          <h3 id="comments-title">Комментарии</h3>
+          <div id="comment-form"></div>
+          <div id="comment-list"></div>
+          <p id="comment-message" role="status" hidden></p>
+          <button id="more-comments" hidden>Показать ещё</button>
+        </section>
+      </article>
+    </section>
+  </section>
+  <section id="home" hidden aria-label="Статистика">
+    <p id="home-message" class="muted" role="status" hidden></p>
+    <div id="home-grid"></div>
+  </section>
+</main>
+<dialog id="operation">
+  <div class="dialog-head"><h2 id="operation-title"></h2><button id="operation-close" aria-label="Закрыть" title="Закрыть"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+  <div id="operation-body"></div>
+  <p id="operation-error" class="error" role="alert" hidden></p>
+</dialog>
+<div id="menu" popover aria-label="Ещё"></div>
+<div id="periods" popover aria-label="Недавние табели">
+  <h2>Недавние табели</h2>
+  <p id="period-message" role="status" hidden></p>
+  <div id="period-list"></div>
+  <div class="actions"><button id="period-more">Загрузить больше</button><button id="period-log">Журнал утверждения</button></div>
+</div>
+<div id="toast" popover="manual" role="status"></div>
+<script>/* APP_SCRIPT */</script>
+<script>/* DASHBOARD_SCRIPT */</script>
+<script>/* TEMPO_SCRIPT */</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>kz.deonix.desk</string>
+  <key>CFBundleName</key><string>Deonix Desk</string>
+  <key>CFBundleDisplayName</key><string>Deonix Desk</string>
+  <key>CFBundleExecutable</key><string>DeonixDesk</string>
+  <key>CFBundleIconFile</key><string>DeonixDesk</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key><string>ru</string>
+  <key>CFBundleLocalizations</key><array><string>ru</string></array>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© DeoniX</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Сюда сохраняются файлы, которые вы скачиваете из задач Jira.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Нужно, если ваша Jira работает в локальной сети.</string>
+</dict>
+</plist>

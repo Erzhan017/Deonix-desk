@@ -1,0 +1,6 @@
+/target/
+/dist/
+/DeonixDesk*.exe
+/DeonixDesk*.msi
+/WebView2Loader.dll
+*.exe.WebView2/
