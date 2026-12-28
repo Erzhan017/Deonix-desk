@@ -179,26 +179,42 @@ test("видимость комментария: выбор уходит в Jira
 
   call("commentForm", "DX-1");
   assert.equal(submit().textContent, "Отправить всем");
-  await answer("comment_audiences", { data: { roles: ["Agents", "Internal"], groups: ["Internal"] } });
+  await answer("comment_audiences", { data: { roles: ["Analysts", "Staff"], groups: ["Staff"], complete: true, groupsLoaded: true } });
   assert.deepEqual(audience().children.slice(1).map(group => group.children.map(item => item.value)), [
-    ['{"type":"role","value":"Agents"}', '{"type":"role","value":"Internal"}'], ['{"type":"group","value":"Internal"}'],
+    ['{"type":"role","value":"Analysts"}', '{"type":"role","value":"Staff"}'], ['{"type":"group","value":"Staff"}'],
   ]);
-  audience().value = '{"type":"role","value":"Internal"}';
+  audience().value = '{"type":"role","value":"Staff"}';
   audience().onchange();
-  assert.equal(submit().textContent, "Отправить только для Internal");
+  assert.equal(submit().textContent, "Отправить только для Staff");
   send("Тест");
-  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).audience)), { type: "role", value: "Internal" });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).audience)), { type: "role", value: "Staff" });
   await answer("add_comment", { error: "Jira отклонила запрос" });
-  assert.equal(submit().textContent, "Отправить только для Internal");
+  assert.equal(submit().textContent, "Отправить только для Staff");
 
   // Список не загрузился, но выбор остаётся прежним.
   run("audienceLists.clear()");
   call("commentForm", "DX-1");
   await answer("comment_audiences", { error: "Нет сети" });
-  assert.equal(audience().value, '{"type":"role","value":"Internal"}');
-  assert.equal(submit().textContent, "Отправить только для Internal");
+  assert.equal(audience().value, '{"type":"role","value":"Staff"}');
+  assert.equal(submit().textContent, "Отправить только для Staff");
   call("commentForm", "DX-2");
   assert.equal(submit().textContent, "Отправить всем");
+
+  // Полный список ролей закрыт: группы видны, а название роли можно ввести.
+  await answer("comment_audiences", { data: { roles: [], groups: ["support"], complete: false, groupsLoaded: true } });
+  const other = audience().children.at(-1);
+  assert.equal(other.textContent, "Другая роль…");
+  el("operation").showModal = () => { el("operation").open = true; };
+  audience().value = other.value;
+  audience().onchange();
+  await settle();
+  assert.equal(audience().value, '{"type":"all"}');
+  assert.equal(submit().textContent, "Отправить всем");
+  const dialogForm = el("operation-body").children[0];
+  dialogForm.children[0].children[1].value = " Analysts ";
+  dialogForm.onsubmit({ preventDefault() {} });
+  assert.equal(audience().value, '{"type":"role","value":"Analysts"}');
+  assert.equal(submit().textContent, "Отправить только для Analysts");
 });
 
 test("источник гаджета читается из любых настроек Jira", () => {

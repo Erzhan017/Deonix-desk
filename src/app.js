@@ -1181,7 +1181,7 @@ async function loadAudiences(key) {
   if (!audienceLists.has(project)) audienceLists.set(project, request("comment_audiences", { key }));
   const list = audienceLists.get(project);
   const reply = await list;
-  if (reply.error && audienceLists.get(project) === list) audienceLists.delete(project);
+  if ((reply.error || !reply.data?.groupsLoaded) && audienceLists.get(project) === list) audienceLists.delete(project);
   return reply;
 }
 
@@ -1191,7 +1191,7 @@ function audienceControl(form, key, changed) {
   const hint = document.createElement("p");
   hint.className = "hint";
   const problem = document.createElement("p");
-  problem.className = "hint error";
+  problem.className = "hint";
   const retry = button("Повторить", () => load());
   form.append(hint, problem, retry);
   const read = () => commentAudience.get(key) ?? everyone;
@@ -1209,7 +1209,28 @@ function audienceControl(form, key, changed) {
     hint.classList.toggle("limited", audience.type !== "all");
     changed(audience);
   };
-  const show = ({ roles = [], groups = [] } = {}) => {
+  // Название проверяет Jira: комментарий с чужой или несуществующей ролью она отклонит.
+  const otherRole = () => operation("Другая роль", (run, active) => {
+    const form = document.createElement("form");
+    const name = control(form, "Название роли, как в Jira", document.createElement("input"));
+    name.required = true;
+    name.maxLength = 255;
+    const submit = document.createElement("button");
+    submit.className = "primary";
+    submit.textContent = "Выбрать";
+    form.append(submit);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!active() || !name.value.trim()) return;
+      commentAudience.set(key, { type: "role", value: name.value.trim() });
+      dialog.close();
+      show(known);
+    };
+    operationBody.append(form);
+    name.focus();
+  });
+  let known = {};
+  const show = ({ roles = [], groups = [], complete = true } = {}) => {
     const lists = [["role", "Проектные роли", [...roles]], ["group", "Группы", [...groups]]];
     const chosen = read();
     // Выбор не должен молча стать «Все», если список не загрузился.
@@ -1221,19 +1242,33 @@ function audienceControl(form, key, changed) {
         part.label = label;
         part.append(...names.map(value => option({ type, value }, value)));
         return part;
-      }));
+      }), ...(complete ? [] : [option({ type: "other" }, "Другая роль…")]));
     field.value = JSON.stringify(chosen);
     describe();
   };
   const load = async () => {
     problem.hidden = retry.hidden = true;
     const { data, error } = await loadAudiences(key);
-    show(data ?? {});
-    problem.hidden = retry.hidden = !error;
-    problem.textContent = error ? `Роли и группы не загрузились. ${error}` : "";
+    known = data ?? { complete: false };
+    show(known);
+    const notes = error ? [`Роли и группы не загрузились. ${error}`] : [
+      !known.complete && "Jira не отдала полный список ролей, обычно он открыт только администраторам проекта. Показаны роли из недавних комментариев, остальные можно ввести через «Другая роль…».",
+      !known.groupsLoaded && "Группы не загрузились.",
+    ].filter(Boolean);
+    problem.classList.toggle("error", Boolean(error));
+    problem.textContent = notes.join(" ");
+    problem.hidden = !notes.length;
+    retry.hidden = !error && known.groupsLoaded;
   };
   field.onchange = () => {
-    commentAudience.set(key, JSON.parse(field.value));
+    const chosen = JSON.parse(field.value);
+    if (chosen.type === "other") {
+      // Пока название не введено, действует прежний выбор.
+      field.value = JSON.stringify(read());
+      otherRole();
+      return;
+    }
+    commentAudience.set(key, chosen);
     describe();
   };
   show();

@@ -499,43 +499,92 @@ fn same(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
 }
 
+/// Собирает роли и группы из нескольких мест: полный список ролей проекта Jira
+/// обычно отдаёт только его администратору, остальным она отвечает кодом 401.
 fn comment_audiences(
     client: &Client,
     token: &header::HeaderValue,
     key: &str,
 ) -> Result<Value, String> {
-    issue_path(key)?;
+    let path = issue_path(key)?;
     let (project, _) = key.rsplit_once('-').ok_or("Неверный ключ задачи.")?;
-    let me: Value = client.get("myself", token, &[("expand", "groups")])?;
-    let mut groups: Vec<String> = me["groups"]["items"]
+    let me = client.get::<Value>("myself", token, &[("expand", "groups")]);
+    let listed = &me.as_ref().unwrap_or(&Value::Null)["groups"];
+    let mut groups: Vec<String> = listed["items"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|group| group["name"].as_str().map(str::to_owned))
         .collect();
-    let all_groups = me["groups"]["size"].as_u64() == Some(groups.len() as u64);
-    let found: serde_json::Map<String, Value> =
-        client.get(&format!("project/{project}/role"), token, &[])?;
+    let all_groups = listed["size"].as_u64() == Some(groups.len() as u64);
+    let found = client.get::<serde_json::Map<String, Value>>(
+        &format!("project/{project}/role"),
+        token,
+        &[],
+    );
+    let complete = found.is_ok();
     let mut roles: Vec<String> = found
+        .unwrap_or_default()
         .into_iter()
         .filter(|(_, link)| {
-            let Some(id) = link
-                .as_str()
-                .and_then(|link| link.rsplit('/').next())
-                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-            else {
+            let (Ok(me), Some(id)) = (
+                &me,
+                link.as_str()
+                    .and_then(|link| link.rsplit('/').next())
+                    .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())),
+            ) else {
                 return true;
             };
             // Состав роли виден не всем. Тогда роль остаётся в списке, а чужую Jira отклонит сама.
             client
                 .get::<Value>(&format!("project/{project}/role/{id}"), token, &[])
-                .map_or(true, |role| may_belong(&role, &me, &groups, all_groups))
+                .map_or(true, |role| may_belong(&role, me, &groups, all_groups))
         })
         .map(|(name, _)| name)
         .collect();
-    roles.sort_by_key(|name| name.to_lowercase());
-    groups.sort_by_key(|name| name.to_lowercase());
-    Ok(json!({ "roles": roles, "groups": groups }))
+    if !complete {
+        // Ограниченный комментарий виден только участникам роли, значит, она доступна пользователю.
+        let here = client.get::<Value>(&format!("{path}/comment"), token, &[]);
+        let recent = client.get::<Value>(
+            "search",
+            token,
+            &[
+                (
+                    "jql",
+                    &format!("project = \"{project}\" ORDER BY updated DESC"),
+                ),
+                ("fields", "comment"),
+                ("maxResults", "20"),
+            ],
+        );
+        if let (Err(error), Err(_), Err(_)) = (&me, &here, &recent) {
+            return Err(error.clone());
+        }
+        let here = here.unwrap_or_default();
+        let recent = recent.unwrap_or_default();
+        let pages = recent["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|issue| &issue["fields"]["comment"])
+            .chain([&here]);
+        for limit in pages
+            .filter_map(|page| page["comments"].as_array())
+            .flatten()
+            .map(|comment| &comment["visibility"])
+        {
+            match (limit["type"].as_str(), limit["value"].as_str()) {
+                (Some("role"), Some(name)) => roles.push(name.into()),
+                (Some("group"), Some(name)) => groups.push(name.into()),
+                _ => {}
+            }
+        }
+    }
+    for names in [&mut roles, &mut groups] {
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup();
+    }
+    Ok(json!({ "roles": roles, "groups": groups, "complete": complete, "groupsLoaded": me.is_ok() }))
 }
 
 /// Ложь, только если точно известно, что пользователя в роли нет.
@@ -1746,14 +1795,14 @@ mod tests {
             serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
         };
         let (result, requests) = send_comment(
-            json!({ "type": "role", "value": "Agents" }),
-            vec![(201, r#"{"id":"7","visibility":{"type":"role","value":"Agents"}}"#)],
+            json!({ "type": "role", "value": "Analysts" }),
+            vec![(201, r#"{"id":"7","visibility":{"type":"role","value":"Analysts"}}"#)],
         );
         assert!(result.is_ok());
         assert!(requests[0].starts_with("POST /rest/api/2/issue/DX-1/comment "));
         assert_eq!(
             sent(&requests[0]),
-            json!({ "body": "Текст", "visibility": { "type": "role", "value": "Agents" } })
+            json!({ "body": "Текст", "visibility": { "type": "role", "value": "Analysts" } })
         );
         let (result, requests) = send_comment(json!({ "type": "all" }), vec![(201, r#"{"id":"7"}"#)]);
         assert!(result.is_ok());
@@ -1762,10 +1811,10 @@ mod tests {
 
     #[test]
     fn unconfirmed_restriction_removes_the_comment() {
-        let group = json!({ "type": "group", "value": "Internal" });
+        let group = json!({ "type": "group", "value": "Staff" });
         for reply in [
             r#"{"id":"7"}"#,
-            r#"{"id":"7","visibility":{"type":"role","value":"Internal"}}"#,
+            r#"{"id":"7","visibility":{"type":"role","value":"Staff"}}"#,
         ] {
             let (result, requests) = send_comment(group.clone(), vec![(201, reply), (204, "")]);
             assert!(result.unwrap_err().contains("удалён"));
@@ -1782,8 +1831,8 @@ mod tests {
     #[test]
     fn only_own_roles_and_groups_are_offered() {
         let (client, token, server) = serve(vec![
-            (200, r#"{"name":"me","key":"JIRAUSER1","groups":{"size":2,"items":[{"name":"support"},{"name":"Internal"}]}}"#),
-            (200, r#"{"Agents":"http://x/role/1","Closed":"http://x/role/4","Customers":"http://x/role/2","Internal":"http://x/role/3"}"#),
+            (200, r#"{"name":"me","key":"JIRAUSER1","groups":{"size":2,"items":[{"name":"support"},{"name":"Staff"}]}}"#),
+            (200, r#"{"Analysts":"http://x/role/1","Closed":"http://x/role/4","Customers":"http://x/role/2","Staff":"http://x/role/3"}"#),
             (200, r#"{"actors":[{"type":"atlassian-group-role-actor","name":"support"}]}"#),
             (403, ""),
             (200, r#"{"actors":[{"type":"atlassian-user-role-actor","name":"client"}]}"#),
@@ -1792,11 +1841,46 @@ mod tests {
         let list = comment_audiences(&client, &token, "DX-1").unwrap();
         assert_eq!(
             list,
-            json!({ "roles": ["Agents", "Closed", "Internal"], "groups": ["Internal", "support"] })
+            json!({ "roles": ["Analysts", "Closed", "Staff"], "groups": ["Staff", "support"], "complete": true, "groupsLoaded": true })
         );
         let requests = server.join().unwrap();
         assert!(requests[0].starts_with("GET /rest/api/2/myself?expand=groups "));
         assert!(requests[1].starts_with("GET /rest/api/2/project/DX/role "));
+    }
+
+    #[test]
+    fn roles_come_from_comments_when_the_project_list_is_closed() {
+        let (client, token, server) = serve(vec![
+            (200, r#"{"name":"me","groups":{"size":1,"items":[{"name":"support"}]}}"#),
+            (401, ""),
+            (200, r#"{"comments":[{"visibility":{"type":"role","value":"Staff"}},{"body":"x"}]}"#),
+            (200, r#"{"issues":[{"fields":{"comment":{"comments":[{"visibility":{"type":"role","value":"Analysts"}},{"visibility":{"type":"role","value":"Staff"}}]}}}]}"#),
+        ]);
+        assert_eq!(
+            comment_audiences(&client, &token, "DX-1").unwrap(),
+            json!({ "roles": ["Analysts", "Staff"], "groups": ["support"], "complete": false, "groupsLoaded": true })
+        );
+        let requests = server.join().unwrap();
+        assert!(requests[2].starts_with("GET /rest/api/2/issue/DX-1/comment "));
+        assert!(requests[3].starts_with("GET /rest/api/2/search?jql=project"));
+        assert!(requests.iter().all(|request| request.starts_with("GET ")));
+
+        // Группы не загрузились, роли проекта всё равно доступны.
+        let (client, token, server) = serve(vec![
+            (500, ""),
+            (200, r#"{"Analysts":"http://x/role/1"}"#),
+        ]);
+        assert_eq!(
+            comment_audiences(&client, &token, "DX-1").unwrap(),
+            json!({ "roles": ["Analysts"], "groups": [], "complete": true, "groupsLoaded": false })
+        );
+        server.join().unwrap();
+
+        // Отказ на все запросы означает, что токен действительно не принят.
+        let (client, token, server) = serve(vec![(401, ""), (401, ""), (401, ""), (401, "")]);
+        let error = comment_audiences(&client, &token, "DX-1").unwrap_err();
+        assert!(error.contains("не приняла токен"), "{error}");
+        server.join().unwrap();
     }
 
     /// Отвечает заготовленными ответами и возвращает полученные запросы.
