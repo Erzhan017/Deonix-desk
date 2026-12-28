@@ -135,6 +135,7 @@ enum Action {
         jql: Option<String>,
     },
     LogTime(LogTime),
+    UpdateTime(UpdateTime),
     /// Отправляет период табеля на утверждение.
     SubmitPeriod {
         date: String,
@@ -249,6 +250,65 @@ impl LogTime {
             TIMED_OUT => "Jira не ответила вовремя. Время могло записаться, поэтому сначала проверьте табель.".into(),
             _ => error,
         })
+    }
+}
+
+/// Изменение сделанной записи Tempo. Задачу и автора Tempo менять не даёт.
+#[derive(Deserialize)]
+struct UpdateTime {
+    /// Номер записи в Tempo, а не в Jira.
+    worklog: u64,
+    key: String,
+    date: String,
+    seconds: u64,
+    comment: String,
+    remaining: Option<u64>,
+    billable: Option<u64>,
+    #[serde(default)]
+    attributes: serde_json::Map<String, Value>,
+}
+
+impl UpdateTime {
+    fn send(
+        self,
+        client: &Client,
+        token: &header::HeaderValue,
+        user: &str,
+    ) -> Result<Value, String> {
+        if self.seconds == 0 {
+            return Err("Укажите отработанное время.".into());
+        }
+        let explain = |error: String| match error.as_str() {
+            NOT_FOUND => {
+                "Этого списания больше нет в Tempo. Закройте окно и обновите табель.".into()
+            }
+            TIMED_OUT => {
+                "Jira не ответила вовремя. Изменения могли сохраниться, поэтому сначала обновите табель."
+                    .into()
+            }
+            _ => error,
+        };
+        let path = format!("tempo-timesheets/4/worklogs/{}", self.worklog);
+        // Перед изменением убеждаемся, что под этим номером та самая запись.
+        let current: Value = client.get_api(&path, token, &[]).map_err(explain)?;
+        if current["issue"]["key"] != self.key.as_str() || current["workerKey"] != user {
+            return Err("Tempo вернул под этим номером другое списание, поэтому ничего не изменено. Обновите табель.".into());
+        }
+        let mut body = json!({
+            "started": self.date,
+            "timeSpentSeconds": self.seconds,
+            "comment": self.comment,
+            "attributes": self.attributes,
+        });
+        if let Some(remaining) = self.remaining {
+            body["remainingEstimate"] = json!(remaining);
+        }
+        if let Some(billable) = self.billable {
+            body["billableSeconds"] = json!(billable);
+        }
+        client
+            .write_api(reqwest::Method::PUT, &path, token, body)
+            .map_err(explain)
     }
 }
 
@@ -1377,6 +1437,7 @@ impl Session {
                     _ => error,
                 }),
             Action::LogTime(entry) => entry.send(&self.client, token, &self.user_key),
+            Action::UpdateTime(entry) => entry.send(&self.client, token, &self.user_key),
             Action::Upload {
                 key,
                 filename,
@@ -2031,6 +2092,48 @@ mod tests {
         let error = entry(json!({})).send(&client, &token, "u").unwrap_err();
         assert!(error.contains("Период закрыт"), "{error}");
         assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    fn update(replies: Vec<(u16, &'static str)>) -> (Result<Value, String>, Vec<String>) {
+        let (client, token, server) = serve(replies);
+        let request = json!({ "id": 1, "action": "update_time", "worklog": 77, "key": "DX-1", "date": "2026-12-24",
+            "seconds": 7200, "comment": "Правка", "remaining": null, "billable": 7200,
+            "attributes": { "_Account_": { "value": "A" } } });
+        let Action::UpdateTime(entry) = serde_json::from_value::<Request>(request).unwrap().action else {
+            panic!("не изменение времени");
+        };
+        let result = entry.send(&client, &token, "JIRAUSER1");
+        (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn saved_time_is_updated_in_place() {
+        let current = r#"{"tempoWorklogId":77,"workerKey":"JIRAUSER1","issue":{"key":"DX-1"}}"#;
+        let (result, requests) = update(vec![(200, current), (200, "{}")]);
+        result.unwrap();
+        assert!(requests[0].starts_with("GET /rest/tempo-timesheets/4/worklogs/77 "));
+        assert!(requests[1].starts_with("PUT /rest/tempo-timesheets/4/worklogs/77 "));
+        assert_eq!(
+            body(&requests[1]),
+            json!({
+                "started": "2026-12-24", "timeSpentSeconds": 7200, "comment": "Правка", "billableSeconds": 7200,
+                "attributes": { "_Account_": { "value": "A" } },
+            })
+        );
+    }
+
+    #[test]
+    fn foreign_or_deleted_time_is_not_changed() {
+        for current in [
+            r#"{"workerKey":"JIRAUSER1","issue":{"key":"DX-2"}}"#,
+            r#"{"workerKey":"JIRAUSER2","issue":{"key":"DX-1"}}"#,
+        ] {
+            let (result, requests) = update(vec![(200, current)]);
+            assert!(result.unwrap_err().contains("ничего не изменено"));
+            assert_eq!(requests.len(), 1);
+        }
+        let (result, _) = update(vec![(404, "")]);
+        assert!(result.unwrap_err().contains("больше нет"));
     }
 
     #[test]

@@ -303,6 +303,29 @@ test("табель складывает записи по задачам и дн
   assert.equal(total, 14400);
 });
 
+test("щелчок по дню открывает сделанную запись, а не новую", () => {
+  const { call, run } = load();
+  run("opened = []; logTime = place => opened.push(['form', place.entry?.id]); chooseEntry = (place, entries) => opened.push(['list', entries.length])");
+  const entry = (id, day) => ({ tempoWorklogId: id, issue: { key: "DX-1" }, started: `${day} 00:00:00.000`, timeSpentSeconds: 3600, comment: `Запись ${id}` });
+  const [row] = call("sheetRows", [entry(5, "2026-12-01"), entry(6, "2026-12-02"), entry(7, "2026-12-02")]).rows;
+  for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) call("openCell", { key: "DX-1", date: day }, row.days[day]?.entries);
+  assert.deepEqual(JSON.parse(JSON.stringify(run("opened"))), [["form", 5], ["list", 2], ["form", null]]);
+  assert.equal(row.days["2026-12-01"].entries[0].comment, "Запись 5");
+});
+
+test("поля Tempo, которых нет в форме, не теряются", () => {
+  const { call } = load();
+  const saved = {
+    _Account_: { name: "Account", workAttributeId: 1, type: "ACCOUNT", value: "OLD" }, _Hidden_: { name: "Hidden", workAttributeId: 2, value: "x" },
+    _Clear_: { name: "Clear", workAttributeId: 3, value: "y" }, _Bill_: { name: "Bill", workAttributeId: 4, type: "BILLABLE_SECONDS", value: "1" },
+  };
+  const result = call("changedAttributes", saved, [
+    { key: "_Account_", name: "Account", id: 1, value: "NEW" }, { key: "_Clear_", name: "Clear", id: 3, value: "" }, { key: "_Empty_", name: "Empty", id: 5, value: "" },
+  ]);
+  const values = Object.fromEntries(Object.entries(result).map(([key, { value }]) => [key, value]));
+  assert.deepEqual(values, { _Account_: "NEW", _Hidden_: "x", _Clear_: "" });
+});
+
 test("выходные и праздники берутся из графика, без него считаются по календарю", () => {
   const { call, run } = load();
   const month = run("new Date(2026, 11, 1)");

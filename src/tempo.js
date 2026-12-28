@@ -40,13 +40,18 @@ function sheetRows(worklogs) {
   const rows = new Map();
   const totals = {};
   let total = 0;
-  for (const { issue = {}, started, startDate, timeSpentSeconds = 0, comment } of worklogs) {
+  for (const worklog of worklogs) {
+    const { issue = {}, started, startDate, timeSpentSeconds = 0, comment } = worklog;
     // В документации Tempo поле называется startDate, а сервер присылает started.
     const day = String(started ?? startDate ?? "").slice(0, 10);
     const row = rows.get(issue.key) ?? { key: issue.key ?? "—", summary: issue.summary ?? "", type: issue.issueType, total: 0, days: {} };
-    const cell = row.days[day] ??= { seconds: 0, comments: [] };
+    const cell = row.days[day] ??= { seconds: 0, comments: [], entries: [] };
     cell.seconds += timeSpentSeconds;
     if (comment) cell.comments.push(comment);
+    cell.entries.push({
+      id: worklog.tempoWorklogId, key: issue.key, summary: issue.summary ?? "", date: day, seconds: timeSpentSeconds,
+      billable: worklog.billableSeconds, comment: comment ?? "", attributes: worklog.attributes ?? {},
+    });
     row.total += timeSpentSeconds;
     totals[day] = (totals[day] ?? 0) + timeSpentSeconds;
     total += timeSpentSeconds;
@@ -104,7 +109,7 @@ function drawSheet({ worklogs, schedule }) {
     name.title = row.summary;
     return node("tr", "", node("th", "sheet-issue", name), node("td", "sheet-sum", hours(row.total)), ...days.map(day => {
       const entry = row.days[day.id];
-      const open = button(entry ? hours(entry.seconds) : "+", () => logTime({ key: row.key, summary: row.summary, date: day.id }));
+      const open = button(entry ? hours(entry.seconds) : "+", () => openCell({ key: row.key, summary: row.summary, date: day.id }, entry?.entries));
       open.title = [`${row.key}, ${day.title}`, ...entry?.comments ?? ["Нажмите, чтобы списать время"]].join("\n");
       open.setAttribute("aria-label", `${row.key}, ${day.title}: ${entry ? `${hours(entry.seconds)} ч` : "списать время"}`);
       open.className = entry ? "filled" : "empty";
@@ -121,6 +126,27 @@ function drawSheet({ worklogs, schedule }) {
   el("sheet-table").replaceChildren(columns, node("thead", "", head), node("tbody", "", ...body), node("tfoot", "", foot));
   el("sheet-scroll").hidden = false;
   status("sheet-message", rows.length ? "" : "В этом месяце время ещё не записано.");
+}
+
+/** Пустой день открывает новое списание, одна запись открывается сразу, из нескольких нужно выбрать. */
+function openCell(place, entries = []) {
+  if (!entries.length) logTime(place);
+  else if (entries.length === 1) logTime({ ...place, entry: entries[0] });
+  else chooseEntry(place, entries);
+}
+
+function chooseEntry(place, entries) {
+  operation("Выберите списание", () => {
+    const total = entries.reduce((sum, entry) => sum + entry.seconds, 0);
+    const list = node("div", "entry-list", ...entries.map(entry => {
+      const open = button("", () => logTime({ ...place, entry }));
+      open.append(node("strong", "", duration(entry.seconds)), node("span", entry.comment ? "" : "muted", entry.comment || "Без описания"));
+      return open;
+    }));
+    operationBody.append(node("p", "muted", `${place.key}, ${shortDate(place.date)}. Списаний: ${entries.length}, всего ${duration(total)}.`),
+      list, button("Добавить ещё списание", () => logTime(place)));
+    list.children[0].focus();
+  });
 }
 
 let shownSheet = "";
@@ -383,15 +409,30 @@ el("period-log").onclick = approvalLog;
 
 const issueKey = text => /^\s*([a-z][a-z0-9_]*-\d+)(?![\w-])/i.exec(text)?.[1].toUpperCase() ?? null;
 
+/** Поля Tempo для изменённой записи: то, чего нет в форме, остаётся прежним, очищенное поле уходит пустым. */
+function changedAttributes(saved, values) {
+  const result = {};
+  for (const [key, { name, workAttributeId, type, value }] of Object.entries(saved)) {
+    if (type !== "BILLABLE_SECONDS") result[key] = { name, workAttributeId, value: value ?? "" };
+  }
+  for (const { key, name, id, value } of values) {
+    if (value || result[key]) result[key] = { name, workAttributeId: id, value };
+  }
+  return result;
+}
+
 /** Поле ввода для дополнительного атрибута Tempo. Возвращает функцию, которая читает значение. */
-function attributeControl(parent, { name, type, required, staticListValues }, accounts) {
+function attributeControl(parent, { name, type, required, staticListValues }, accounts, saved = "") {
   const kind = type?.value;
   if (kind === "CHECKBOX") {
     const box = checkRow(parent, name);
+    box.checked = saved === "true";
     return () => box.checked ? "true" : "";
   }
   const choices = kind === "ACCOUNT" ? accounts.filter(({ status = "OPEN" }) => status === "OPEN").map(item => [item.key, item.name])
     : kind === "STATIC_LIST" ? (staticListValues ?? []).filter(item => !item.removed).map(item => [item.value, item.name]) : null;
+  // Закрытый счёт или убранное значение остаются в старой записи, пока их не поменяют.
+  if (choices && saved && !choices.some(([value]) => value === saved)) choices.push([saved, saved]);
   const input = document.createElement(choices ? "select" : "input");
   for (const [value, label] of choices ? [["", "Не выбрано"], ...choices] : []) {
     const option = document.createElement("option");
@@ -399,6 +440,7 @@ function attributeControl(parent, { name, type, required, staticListValues }, ac
     option.textContent = label;
     input.append(option);
   }
+  input.value = saved;
   input.required = Boolean(required);
   control(parent, `${kind === "ACCOUNT" ? "Счёт (account)" : name}${required ? " *" : ""}`, input);
   return () => input.value.trim();
@@ -484,8 +526,9 @@ function suggest(input, picked) {
   return items;
 }
 
-function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
-  operation("Списать время", (run, active, fail) => {
+/** Форма списания. С entry открывает сделанную запись, и сохранение меняет её, а не создаёт новую. */
+function logTime({ key = "", summary = "", date = isoDate(new Date()), entry = null }) {
+  operation(entry ? "Изменить списание" : "Списать время", (run, active, fail) => {
     let options = null;
     let loading = null;
     let loaded = "";
@@ -497,7 +540,8 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
       return control(parent, label, item);
     };
 
-    const { form, submit } = formWithSave(operationBody, "Списать время", async () => {
+    const { form, submit } = formWithSave(operationBody, entry ? "Сохранить изменения" : "Списать время", async () => {
+      if (entry && !entry.id) throw new Error("Tempo не прислал номер этого списания, поэтому изменить его можно только в Tempo.");
       const seconds = readTime();
       const target = issueKey(issue.value);
       if (!target) throw new Error("Укажите задачу, например PB-123.");
@@ -512,10 +556,23 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
       if (before !== options && !form.reportValidity()) return;
       const left = remaining.value.trim() ? parseTime(remaining.value) : undefined;
       if (left === null) throw new Error("Проверьте оставшееся время, например 2ч.");
+      if (entry) {
+        await run("update_time", {
+          worklog: entry.id, key: target, date: day.value, seconds, comment: comment.value.trim(), remaining: left,
+          // Оплачиваемое время меняется вместе с отработанным, если они совпадали.
+          billable: seconds !== entry.seconds && entry.billable === entry.seconds ? seconds : null,
+          attributes: changedAttributes(entry.attributes, readers.map(([item, read]) => ({ key: item.key, name: item.name, id: item.id, value: read() }))),
+        });
+        if (!active()) return;
+        toast(`Списание на ${target} изменено: ${duration(seconds)}, ${shortDate(day.value)}`);
+        if (!el("timesheet").hidden) loadSheet();
+        dialog.close();
+        return;
+      }
       const attributes = {};
-      for (const [id, read] of readers) {
+      for (const [item, read] of readers) {
         const value = read();
-        if (value) attributes[id] = { value };
+        if (value) attributes[item.key] = { value };
       }
       const entries = await run("log_time", {
         key: target, date: day.value, end_date: period.checked && end.value !== day.value ? end.value : null,
@@ -541,8 +598,12 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     issue.required = true;
     issue.placeholder = "Ключ задачи, например PB-123";
     issue.value = key && [key, summary].filter(Boolean).join(" · ");
-    const comment = input(form, "Описание *", "textarea");
-    comment.required = true;
+    // Tempo не умеет переносить запись на другую задачу.
+    issue.readOnly = Boolean(entry);
+    const described = !entry || Boolean(entry.comment);
+    const comment = input(form, described ? "Описание *" : "Описание", "textarea");
+    comment.required = described;
+    comment.value = entry?.comment ?? "";
     comment.rows = 3;
     const row = node("div", "form-row");
     const day = input(row, "Дата *", "date");
@@ -551,6 +612,8 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     const time = input(row, "Отработано *");
     time.required = true;
     time.placeholder = "Например, 1ч 30м";
+    const savedTime = entry ? duration(entry.seconds) : "";
+    time.value = savedTime;
     const hint = node("p", "hint");
     const needed = node("div");
     const more = document.createElement("details");
@@ -564,21 +627,24 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     end.value = date;
     rangeBody.append(node("p", "hint", "Отработанное время запишется на каждый рабочий день периода."));
     rangeBody.inert = true;
-    extra.append(range);
+    if (entry) extra.replaceChildren();
+    else extra.append(range);
     const remaining = input(extra, "Оставшееся время");
-    remaining.placeholder = "Например, 4ч";
+    remaining.placeholder = entry ? "Не менять" : "Например, 4ч";
     const optional = node("div");
     extra.append(optional);
-    const another = checkRow(extra, "Ещё запись: не закрывать окно после сохранения");
+    const another = entry ? null : checkRow(extra, "Ещё запись: не закрывать окно после сохранения");
     form.append(row, hint, needed, more, submit);
+    if (entry) form.append(button("Добавить ещё списание", () => logTime({ key, summary, date })));
 
-    const readTime = () => parseTime(time.value);
+    // Нетронутое время уходит точно таким, каким было, без округления до минут.
+    const readTime = () => entry && time.value === savedTime ? entry.seconds : parseTime(time.value);
 
     function showTime() {
       const seconds = readTime();
       hint.textContent = !time.value.trim() ? "Можно писать 1ч 30м, 1:30 или 1,5."
-        : seconds ? `Будет записано ${duration(seconds)}${period.checked ? " за каждый рабочий день" : ""}.` : "Не удалось понять время. Пример: 1ч 30м.";
-      if (remainingTouched) return;
+        : seconds ? entry && seconds === entry.seconds ? "" : `Будет записано ${duration(seconds)}${period.checked ? " за каждый рабочий день" : ""}.` : "Не удалось понять время. Пример: 1ч 30м.";
+      if (entry || remainingTouched) return;
       const left = options?.remaining;
       remaining.value = left == null || period.checked ? "" : duration(Math.max(0, left - (seconds ?? 0)));
     }
@@ -595,7 +661,7 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
         needed.replaceChildren();
         optional.replaceChildren();
         readers = data.attributes.filter(({ type }) => type?.value !== "BILLABLE_SECONDS")
-          .map(item => [item.key, attributeControl(item.required ? needed : optional, item, data.accounts)]);
+          .map(item => [item, attributeControl(item.required ? needed : optional, item, data.accounts, entry?.attributes[item.key]?.value)]);
         status("operation-error");
         showTime();
       }).catch(error => {
@@ -618,6 +684,7 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     showTime();
     loadOptions();
     (key ? comment : issue).focus();
+    if (entry) return;
     const known = suggest(issue, loadOptions);
     run("list", { start: 0, jql: defaultJql }).then(page => {
       known.push(...(page?.issues ?? []).map(({ key, fields }) => `${key} · ${fields.summary}`));

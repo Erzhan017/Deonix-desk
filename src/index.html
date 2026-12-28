@@ -314,6 +314,10 @@ dialog[open]::backdrop { opacity: 1 }
 .fold > div { min-height: 0; overflow: hidden }
 .fold.open { grid-template-rows: 1fr; opacity: 1 }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px }
+.entry-list { display: grid; gap: 8px; margin: 14px 0 }
+.entry-list button { display: flex; align-items: baseline; gap: 14px; width: 100%; text-align: left; white-space: normal }
+.entry-list strong { flex: none; min-width: 64px }
+.entry-list span { min-width: 0; overflow-wrap: anywhere }
 .form-row + .hint { margin: 0; font-size: 13px }
 form > details + button { margin-top: 20px }
 .extra { padding: 0 3px 3px }
