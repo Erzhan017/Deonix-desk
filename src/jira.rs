@@ -161,6 +161,10 @@ enum Action {
     OpenAttachment {
         attachment: u64,
     },
+    /// Ссылка из комментария или описания, открывается в браузере.
+    OpenLink {
+        url: String,
+    },
     /// Таблица Excel или OpenDocument, разобранная для просмотра.
     ReadTable {
         attachment: u64,
@@ -989,6 +993,15 @@ impl Session {
                 let token = token.clone();
                 thread::spawn(move || finish(comment_audiences(&client, &token, &key)));
             }
+            // Картинок в комментариях бывает много, и остальные действия их не ждут.
+            (Action::Download { attachment }, Some(token)) => {
+                let cached = self.prefetch.get(attachment);
+                let client = self.client.clone();
+                let token = token.clone();
+                thread::spawn(move || {
+                    finish(attachment_file(&client, &token, cached, attachment).map(encoded))
+                });
+            }
             (action, _) => finish(self.execute(action)),
         }
     }
@@ -1009,6 +1022,15 @@ impl Session {
                 return open::that_detached(&page)
                     .map(|()| Value::Null)
                     .map_err(|_| format!("Не удалось открыть браузер. Адрес страницы: {page}"));
+            }
+            Action::OpenLink { url } => {
+                let page = web_link(&url)?;
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                return Err(format!("Откройте в браузере {page}"));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                return open::that_detached(&page)
+                    .map(|()| Value::Null)
+                    .map_err(|_| "Не удалось открыть браузер.".into());
             }
             Action::Connect {
                 server,
@@ -1388,42 +1410,42 @@ impl Session {
                 self.client.send(request, token)?;
                 Ok(Value::Null)
             }
-            Action::Download { attachment } | Action::OpenAttachment { attachment } => {
-                let open_file = matches!(action, Action::OpenAttachment { .. });
+            Action::Download { attachment } => {
+                let cached = self.prefetch.get(attachment);
+                attachment_file(&self.client, token, cached, attachment).map(encoded)
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            Action::OpenAttachment { .. } => {
+                Err("На телефоне используйте просмотр в приложении.".into())
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Action::OpenAttachment { attachment } => {
                 let (item, bytes) = match self.prefetch.get(attachment) {
                     Some(file) => file,
                     None => {
                         let item: Attachment =
                             self.client
                                 .get(&format!("attachment/{attachment}"), token, &[])?;
-                        if open_file && viewable_extension(&item.filename).is_none() {
+                        if viewable_extension(&item.filename).is_none() {
                             return Err("Для этого типа файла используйте скачивание.".into());
                         }
                         let bytes = self.client.attachment_bytes(&item, token, MAX_ATTACHMENT)?;
                         (item, bytes)
                     }
                 };
-                if open_file {
-                    #[cfg(any(target_os = "android", target_os = "ios"))]
-                    return Err("На телефоне используйте просмотр в приложении.".into());
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    {
-                        let extension = viewable_extension(&item.filename)
-                            .ok_or("Для этого типа файла используйте скачивание.")?;
-                        let folder = tempfile::Builder::new()
-                            .prefix("deonix-desk-")
-                            .tempdir()
-                            .map_err(|_| "Не удалось подготовить временную папку.")?;
-                        let file = folder.path().join(format!("attachment.{extension}"));
-                        std::fs::write(&file, bytes)
-                            .map_err(|_| "Не удалось сохранить временную копию.")?;
-                        open::that_detached(&file)
-                            .map_err(|_| "Не удалось запустить программу для этого типа файла.")?;
-                        self.opened_files.push(folder);
-                        return Ok(Value::Null);
-                    }
-                }
-                Ok(json!({ "encoded": STANDARD.encode(bytes), "filename": item.filename }))
+                let extension = viewable_extension(&item.filename)
+                    .ok_or("Для этого типа файла используйте скачивание.")?;
+                let folder = tempfile::Builder::new()
+                    .prefix("deonix-desk-")
+                    .tempdir()
+                    .map_err(|_| "Не удалось подготовить временную папку.")?;
+                let file = folder.path().join(format!("attachment.{extension}"));
+                std::fs::write(&file, bytes)
+                    .map_err(|_| "Не удалось сохранить временную копию.")?;
+                open::that_detached(&file)
+                    .map_err(|_| "Не удалось запустить программу для этого типа файла.")?;
+                self.opened_files.push(folder);
+                Ok(Value::Null)
             }
             Action::ReadTable { attachment } => {
                 let bytes = match self.prefetch.get(attachment) {
@@ -1467,6 +1489,35 @@ impl Session {
 }
 
 const MAX_HOME_GADGETS: usize = 8;
+
+/// Берёт вложение из подготовленных заранее или скачивает его.
+fn attachment_file(
+    client: &Client,
+    token: &header::HeaderValue,
+    cached: Option<(Attachment, Vec<u8>)>,
+    id: u64,
+) -> Result<(Attachment, Vec<u8>), String> {
+    if let Some(file) = cached {
+        return Ok(file);
+    }
+    let item: Attachment = client.get(&format!("attachment/{id}"), token, &[])?;
+    let bytes = client.attachment_bytes(&item, token, MAX_ATTACHMENT)?;
+    Ok((item, bytes))
+}
+
+fn encoded((item, bytes): (Attachment, Vec<u8>)) -> Value {
+    json!({ "encoded": STANDARD.encode(bytes), "filename": item.filename })
+}
+
+/// Текст комментария пишут другие люди, поэтому открываются только веб-страницы,
+/// а не файлы и не другие программы.
+fn web_link(url: &str) -> Result<String, String> {
+    Url::parse(url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        .map(String::from)
+        .ok_or_else(|| "Такую ссылку программа не открывает.".into())
+}
 
 fn token_page(base: &str) -> String {
     format!("{base}secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens")
@@ -1671,6 +1722,17 @@ mod tests {
     fn token_page_keeps_the_path_of_jira() {
         let page = token_page(&normalize_server("example.com/jira/secure/Dashboard.jspa").unwrap());
         assert!(page.starts_with("https://example.com/jira/secure/ViewProfile.jspa?selectedTab="));
+    }
+
+    #[test]
+    fn only_web_links_are_opened() {
+        assert_eq!(
+            web_link("https://example.com/a?b=c#d").unwrap(),
+            "https://example.com/a?b=c#d"
+        );
+        for link in ["file:///etc/passwd", "javascript:alert(1)", "ssh://example.com", "/tmp", ""] {
+            assert!(web_link(link).is_err(), "{link}");
+        }
     }
 
     #[test]

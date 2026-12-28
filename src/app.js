@@ -347,7 +347,7 @@ async function loadIssue(key, focus = true) {
   const { fields } = data;
   el("issue-key").textContent = data.key;
   el("summary").textContent = fields.summary;
-  el("description").textContent = fields.description?.trim() || "Описание отсутствует.";
+  el("description").replaceChildren(...richText(fields.description?.trim() || "Описание отсутствует.", fields.attachment ?? []));
   const rows = [
     ["Статус", fields.status?.name],
     ["Приоритет", fields.priority?.name],
@@ -932,11 +932,19 @@ function issueLinks(issue, canLink) {
   });
 }
 
+let cardFiles = [];
+let cardFilesKey = null;
+
 function renderCardFiles(issue) {
   const generation = issueRequest;
   const active = () => issueRequest === generation;
   const files = issue.fields.attachment ?? [];
+  // У новой задачи блок свёрнут, а обновление той же задачи его не трогает.
+  if (cardFilesKey !== issue.key) el("card-files").open = false;
+  cardFilesKey = issue.key;
+  cardFiles = files;
   el("card-files").hidden = !files.length;
+  el("card-files-title").textContent = `Вложения (${files.length})`;
   status("file-message");
   el("card-file-list").replaceChildren(...files.map(file => fileRow(
     file, files, async (action, args) => {
@@ -1059,6 +1067,161 @@ function transitionIssue(key) {
   });
 }
 
+// Блоки кода Jira показывает как есть, поэтому они идут первыми.
+const markup = /\{(code|noformat)\b[^}]*\}[\s\S]*?\{\1\}|!([^!|\n]+)(?:\|[^!\n]*)?!|\[(?:([^\[\]|\n]+)\|)?\^([^\[\]|\n]+)\]|\[(?:([^\[\]|\n]+)\|)?(https?:\/\/[^\s\[\]|]+)(?:\|[^\[\]\n]*)?\]|https?:\/\/[^\s<>"\[\]|{}]+/gi;
+
+/** Находит вложение по имени из разметки. Если имён несколько, Jira берёт последнее. */
+function attachmentNamed(files, name) {
+  // Mac записывает «й» и «ё» двумя символами, а в тексте комментария они обычно одним.
+  const wanted = name.trim().normalize("NFC");
+  return files.filter(({ filename }) => filename.normalize("NFC") === wanted)
+    .reduce((last, file) => last && Number(last.id) > Number(file.id) ? last : file, null);
+}
+
+/** Разбирает текст Jira на обычный текст, ссылки, картинки и файлы. */
+function textParts(text, files) {
+  const parts = [];
+  let done = 0;
+  const add = (from, to, part) => {
+    if (from > done) parts.push({ type: "text", text: text.slice(done, from) });
+    parts.push(part);
+    done = to;
+  };
+  markup.lastIndex = 0;
+  for (let match; (match = markup.exec(text));) {
+    const [all, code, image, fileLabel, fileName, linkLabel, link] = match;
+    const from = match.index;
+    if (code) continue;
+    if (image || fileName) {
+      const file = attachmentNamed(files, image ?? fileName);
+      if (file) {
+        const type = image && previewKind(file.filename) === "image" ? "image" : "file";
+        add(from, from + all.length, { type, file, text: fileLabel ?? file.filename });
+      } else {
+        // Это обычные восклицания или скобки: внутри них может быть ссылка.
+        markup.lastIndex = from + 1;
+      }
+    } else if (link) add(from, from + all.length, { type: "link", url: link, text: linkLabel ?? link });
+    else {
+      let url = all;
+      // Точка или скобка в конце относятся к предложению, а не к адресу.
+      while (/[.,;:!?'»*]$/.test(url) || (url.endsWith(")") && url.split(")").length > url.split("(").length)) url = url.slice(0, -1);
+      if (/^https?:\/\/./i.test(url)) add(from, from + url.length, { type: "link", url, text: url });
+      markup.lastIndex = from + Math.max(url.length, 1);
+    }
+  }
+  if (done < text.length) parts.push({ type: "text", text: text.slice(done) });
+  return parts;
+}
+
+/** Упомянут файл, которого нет в списке: его могли приложить после открытия задачи. */
+const missesFile = (text, files) => [...text.matchAll(/!([^!|\n]+\.\w+)(?:\|[^!\n]*)?!|\[(?:[^\[\]|\n]+\|)?\^([^\[\]|\n]+)\]/g)]
+  .some(([, image, file]) => !/^https?:/i.test(image ?? "") && !attachmentNamed(files, image ?? file));
+
+/** Текст чужой, поэтому он всегда вставляется текстом, а не как HTML. */
+function richText(text, files, images = false) {
+  return textParts(text, files).map(part => {
+    if (part.type === "text") return document.createTextNode(part.text);
+    if (part.type === "link") return textLink(part);
+    return part.type === "image" && images ? commentImage(part.file, files) : fileLink(part, files);
+  });
+}
+
+function textLink({ url, text }) {
+  const link = document.createElement("a");
+  link.href = link.title = url;
+  link.textContent = text;
+  link.onclick = async event => {
+    event.preventDefault();
+    const { error } = await request("open_link", { url });
+    if (error) toast(error);
+  };
+  return link;
+}
+
+function fileLink({ file, text }, files) {
+  const link = button(text, async () => {
+    if (file.size > 8 * 1024 * 1024) return toast("Файл превышает лимит клиента 8 МиБ.");
+    if (previewKind(file.filename)) return openViewer(files, file);
+    link.disabled = true;
+    const args = { attachment: Number(file.id) };
+    const outside = opensOutside(file.filename);
+    const { data, error } = await request(outside ? "open_attachment" : "download", args);
+    link.disabled = false;
+    if (error) toast(error);
+    else if (!outside) saveFile(data.filename, fileBytes(data.encoded), document.body);
+  });
+  link.className = "text-link";
+  link.title = file.filename;
+  return link;
+}
+
+// Адреса уже загруженных картинок открытой задачи по id вложения.
+const commentImages = new Map();
+const imageQueue = [];
+let imageLoads = 0;
+
+/** Одновременно загружаются две картинки, остальные ждут. */
+async function imageData(file) {
+  if (imageLoads >= 2) await new Promise(resolve => imageQueue.push(resolve));
+  else imageLoads++;
+  try {
+    return await request("download", { attachment: Number(file.id) });
+  } finally {
+    if (imageQueue.length) imageQueue.shift()();
+    else imageLoads--;
+  }
+}
+
+function forgetImages() {
+  for (const url of commentImages.values()) URL.revokeObjectURL(url);
+  commentImages.clear();
+}
+
+const imagesNearby = window.IntersectionObserver && new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting) continue;
+    imagesNearby.unobserve(target);
+    target.loadImage();
+  }
+}, { rootMargin: "600px", scrollMargin: "600px" });
+
+function commentImage(file, files) {
+  if (file.size > 8 * 1024 * 1024) return fileLink({ file, text: file.filename }, files);
+  const generation = issueRequest;
+  const box = button(`${file.filename} · загрузка…`, () => openViewer(files, file));
+  box.className = "comment-image";
+  box.title = file.filename;
+  box.setAttribute("aria-label", `Открыть картинку ${file.filename}`);
+  const show = async url => {
+    const image = document.createElement("img");
+    image.alt = file.filename;
+    image.src = url;
+    await image.decode();
+    box.replaceChildren(image);
+  };
+  box.loadImage = async () => {
+    try {
+      if (!commentImages.has(file.id)) {
+        const { data, error } = await imageData(file);
+        if (generation !== issueRequest) return;
+        if (error) throw new Error(error);
+        const suffix = extension(file.filename);
+        // Та же картинка могла загрузиться для соседнего комментария.
+        if (!commentImages.has(file.id)) {
+          commentImages.set(file.id, URL.createObjectURL(new Blob([fileBytes(data.encoded)], { type: "image/" + (imageTypes[suffix] ?? suffix) })));
+        }
+      }
+      await show(commentImages.get(file.id));
+    } catch {
+      box.textContent = `${file.filename} · не удалось показать, нажмите, чтобы открыть`;
+    }
+  };
+  if (imagesNearby) imagesNearby.observe(box);
+  else box.loadImage();
+  return box;
+}
+
 async function loadComments(key, start = 0) {
   const generation = issueRequest;
   const more = el("more-comments");
@@ -1075,6 +1238,12 @@ async function loadComments(key, start = 0) {
     return;
   }
   const items = data.comments ?? [];
+  if (items.some(({ body }) => missesFile(body ?? "", cardFiles))) {
+    const fresh = await request("issue", { key });
+    if (generation !== issueRequest) return;
+    if (fresh.data) renderCardFiles(fresh.data);
+  }
+  const files = cardFiles;
   const entries = items.map(item => {
     const entry = document.createElement("article");
     const author = document.createElement("strong");
@@ -1090,7 +1259,7 @@ async function loadComments(key, start = 0) {
       limit.textContent = audienceName(item.visibility);
       entry.append(" ", limit);
     }
-    entry.append(document.createTextNode(`\n${item.body ?? ""}`));
+    entry.append("\n", ...richText(item.body ?? "", files, true));
     return entry;
   });
   if (start === 0) el("comment-list").replaceChildren(...entries);
@@ -1104,6 +1273,7 @@ async function loadComments(key, start = 0) {
 }
 
 function resetComments() {
+  forgetImages();
   el("comments-title").textContent = "Комментарии";
   el("comment-form").replaceChildren();
   el("comment-list").replaceChildren();

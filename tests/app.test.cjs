@@ -373,3 +373,44 @@ test("столбцы таблицы подписаны как в Excel", () => {
   const { call } = load();
   assert.deepEqual([0, 25, 26, 51, 52, 701, 702].map(index => call("columnName", index)), ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
 });
+
+test("текст комментария делится на картинки, файлы и ссылки", () => {
+  const { call } = load();
+  const file = (id, filename) => ({ id: String(id), filename, size: 10 });
+  const files = [file(9, "Снимок экрана (1).png"), file(10, "Снимок экрана (1).png"), file(3, "отчёт.docx"), file(4, "архив.zip"), file(5, "\u0438\u0306.png")];
+  const parts = text => Array.from(call("textParts", text, files), ({ type, text: shown, url, file: found }) => [type, shown, url ?? found?.id].filter(Boolean));
+  assert.deepEqual(parts("До !Снимок экрана (1).png|thumbnail! после"), [["text", "До "], ["image", "Снимок экрана (1).png", "10"], ["text", " после"]]);
+  assert.deepEqual(parts("!й.png|width=30,height=20!"), [["image", "\u0438\u0306.png", "5"]]);
+  assert.deepEqual(parts("[^отчёт.docx] [сборка|^архив.zip]"), [["file", "отчёт.docx", "3"], ["text", " "], ["file", "сборка", "4"]]);
+  assert.deepEqual(parts("!отчёт.docx!"), [["file", "отчёт.docx", "3"]]);
+  assert.deepEqual(parts("Ура! Смотри (https://a.example/x_(1)). Да!"), [
+    ["text", "Ура! Смотри ("], ["link", "https://a.example/x_(1)", "https://a.example/x_(1)"], ["text", "). Да!"],
+  ]);
+  assert.deepEqual(parts("[портал|https://a.example/?a=1&b=2|smart-link]"), [["link", "портал", "https://a.example/?a=1&b=2"]]);
+  assert.deepEqual(parts("!https://a.example/a.png!").find(([type]) => type === "link")[2], "https://a.example/a.png");
+  for (const text of ["", "Привет! Как дела! [нет] [^нет.pdf]", "{code}https://a.example !й.png!{code}", "[x|javascript:alert(1)] file:///etc"]) {
+    assert.equal(parts(text).map(([, shown]) => shown).join(""), text);
+    assert.equal(parts(text).every(([type]) => type === "text"), true, text);
+  }
+});
+
+test("недостающий файл комментария обновляет список вложений", () => {
+  const { call } = load();
+  const files = [{ id: "1", filename: "a.png", size: 1 }];
+  assert.equal(call("missesFile", "!a.png! [^a.png] Привет! Да!", files), false);
+  assert.equal(call("missesFile", "!новая.png|thumbnail!", files), true);
+  assert.equal(call("missesFile", "[^новый.pdf]", files), true);
+});
+
+test("блок вложений свёрнут у новой задачи и не сворачивается при обновлении", () => {
+  const { call, el } = load();
+  const issue = key => ({ key, fields: { attachment: [{ id: "1", filename: "a.png", size: 1 }] } });
+  call("renderCardFiles", issue("DX-1"));
+  assert.equal(el("card-files").open, false);
+  assert.equal(el("card-files-title").textContent, "Вложения (1)");
+  el("card-files").open = true;
+  call("renderCardFiles", issue("DX-1"));
+  assert.equal(el("card-files").open, true);
+  call("renderCardFiles", issue("DX-2"));
+  assert.equal(el("card-files").open, false);
+});

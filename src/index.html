@@ -238,6 +238,12 @@ select:not([multiple]):hover:enabled { background-color: #37373a }
 .suggest div:hover, .suggest [aria-selected=true] { background: var(--tint-hover) }
 dialog label { margin-top: 12px }
 #comment-list article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
+a, .text-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer }
+a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px }
+.text-link, .text-link:hover:enabled { display: inline; padding: 0; border: 0; border-radius: 3px; background: none; text-align: left; white-space: normal }
+.comment-image { display: block; width: fit-content; max-width: 100%; margin: 8px 0; padding: 4px; border-radius: 10px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; cursor: zoom-in }
+.comment-image img { display: block; max-width: 100%; max-height: 420px; border-radius: 7px; background: #fff }
+#card-files > summary { font-size: 1.17em; font-weight: 700; color: var(--text) }
 .file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
 .file-name { flex: 1 1 150px; overflow-wrap: anywhere }
 #viewer { width: min(1280px, calc(100% - 30px)); height: calc(100vh - 40px); max-width: none; max-height: none }
@@ -520,11 +526,11 @@ form > details + button { margin-top: 20px }
         <p id="action-message" role="status"></p>
         <h3>Описание</h3>
         <p id="description"></p>
-        <section id="card-files" hidden aria-label="Вложения">
-          <h3>Вложения</h3>
+        <details id="card-files" hidden>
+          <summary id="card-files-title">Вложения</summary>
           <div id="card-file-list"></div>
           <p id="file-message" role="status" hidden></p>
-        </section>
+        </details>
         <section id="card-comments" aria-label="Комментарии">
           <h3 id="comments-title">Комментарии</h3>
           <div id="comment-form"></div>
