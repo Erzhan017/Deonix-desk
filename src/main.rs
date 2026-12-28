@@ -4,6 +4,7 @@ mod jira;
 #[cfg(target_os = "macos")]
 mod menu_mac;
 mod store;
+mod table;
 #[cfg(target_os = "windows")]
 mod toast;
 #[cfg(target_os = "macos")]
@@ -158,6 +159,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let window = builder.build(&events)?;
     let html = include_str!("index.html")
         .replace("/* APP_SCRIPT */", include_str!("app.js"))
+        .replace("/* VIEWER_SCRIPT */", include_str!("viewer.js"))
         .replace("/* DASHBOARD_SCRIPT */", include_str!("dashboard.js"))
         .replace("/* TEMPO_SCRIPT */", include_str!("tempo.js"));
     // Без этого WebView2 держит служебные файлы рядом с программой.

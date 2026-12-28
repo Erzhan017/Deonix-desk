@@ -2,6 +2,8 @@
 mod jira;
 #[path = "../../../src/store.rs"]
 mod store;
+#[path = "../../../src/table.rs"]
+mod table;
 // На телефоне уведомлений пока нет, поэтому часть модуля не используется.
 #[allow(dead_code)]
 #[path = "../../../src/watch.rs"]

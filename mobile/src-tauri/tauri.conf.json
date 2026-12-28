@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Deonix Desk",
-  "version": "0.13.0",
-  "identifier": "ru.dataintegration.jiradesk",
+  "version": "0.14.0",
+  "identifier": "kz.deonix.desk",
   "build": {
     "beforeBuildCommand": "node prepare.mjs",
     "beforeDevCommand": "node prepare.mjs",

@@ -932,7 +932,7 @@ function renderCardFiles(issue) {
   el("card-files").hidden = !files.length;
   status("file-message");
   el("card-file-list").replaceChildren(...files.map(file => fileRow(
-    file, async (action, args) => {
+    file, files, async (action, args) => {
       const reply = await request(action, args);
       if (reply.error) throw new Error(reply.error);
       return reply.data;
@@ -942,7 +942,7 @@ function renderCardFiles(issue) {
   )));
 }
 
-function fileRow(file, run, active, fail) {
+function fileRow(file, files, run, active, fail) {
   const row = document.createElement("div");
   row.className = "file-row";
   const name = document.createElement("span");
@@ -951,60 +951,30 @@ function fileRow(file, run, active, fail) {
   row.append(name);
   const args = { attachment: Number(file.id) };
   const tooLarge = file.size > 8 * 1024 * 1024;
-  const viewable = /\.(pdf|docx|xlsx|pptx|odt|ods|odp|tif|tiff|csv|rtf|png|jpg|jpeg|gif|webp|bmp|txt|log|md)$/i.test(file.filename);
-  function fileButton(label, action, done) {
+  function fileButton(label, start) {
     const control = button(label, async () => {
       control.disabled = true;
-      const previous = control.textContent;
       control.textContent = "Загрузка…";
       try {
-        const data = await run(action, args);
-        if (active() && done) done(data);
+        await start();
       } catch (error) { fail(error); }
-      finally { control.textContent = previous; control.disabled = tooLarge; }
+      finally { control.textContent = label; control.disabled = tooLarge; }
     });
     control.disabled = tooLarge;
     control.setAttribute("aria-label", label + " " + file.filename);
     row.append(control);
   }
-  if (document.body.classList.contains("mobile-client")) {
-    const image = /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.filename);
-    const text = /\.(txt|log|md|csv)$/i.test(file.filename);
-    if (image || text) {
-      fileButton("Просмотр", "download", data => {
-        operation(data.filename, () => {
-          const bytes = Uint8Array.from(atob(data.encoded), character => character.charCodeAt(0));
-          if (text) {
-            const preview = document.createElement("pre");
-            preview.className = "attachment-text";
-            preview.textContent = new TextDecoder().decode(bytes);
-            operationBody.append(preview);
-            return;
-          }
-          const suffix = data.filename.split(".").at(-1).toLowerCase();
-          const type = suffix === "jpg" ? "jpeg" : suffix;
-          const url = URL.createObjectURL(new Blob([bytes], { type: "image/" + type }));
-          const preview = document.createElement("img");
-          preview.alt = data.filename;
-          preview.src = url;
-          dialog.addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
-          operationBody.append(preview);
-        });
-      });
-    }
-  } else if (viewable) {
-    fileButton("Открыть", "open_attachment");
+  if (previewKind(file.filename)) {
+    const open = button("Открыть", () => openViewer(files, file));
+    open.disabled = tooLarge;
+    open.setAttribute("aria-label", "Открыть " + file.filename);
+    row.append(open);
+  } else if (opensOutside(file.filename)) {
+    fileButton("Открыть в программе", () => run("open_attachment", args));
   }
-  fileButton("Скачать", "download", data => {
-    const bytes = Uint8Array.from(atob(data.encoded), character => character.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = data.filename;
-    row.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  fileButton("Скачать", async () => {
+    const data = await run("download", args);
+    if (active()) saveFile(data.filename, fileBytes(data.encoded), row);
   });
   if (tooLarge) {
     const note = document.createElement("small");
@@ -1017,7 +987,7 @@ function fileRow(file, run, active, fail) {
 function attachments(issue, canUpload) {
   operation(`Вложения к ${issue.key}`, (run, active, fail) => {
     const files = issue.fields.attachment ?? [];
-    operationBody.append(...files.map(file => fileRow(file, run, active, fail)));
+    operationBody.append(...files.map(file => fileRow(file, files, run, active, fail)));
     const hint = document.createElement("p");
     hint.textContent = files.length ? "Лимит клиента — 8 МиБ на файл." : "Вложений нет. Лимит клиента — 8 МиБ на файл.";
     operationBody.append(hint);
@@ -1477,7 +1447,9 @@ window.commentAdded = key => {
 };
 
 window.openIssue = key => {
-  if (key && el("login").hidden) loadIssue(key);
+  if (!key || !el("login").hidden) return;
+  viewer.close();
+  loadIssue(key);
 };
 
 const checkApi = () => operation("Доступ к API Jira", async (run, active) => {

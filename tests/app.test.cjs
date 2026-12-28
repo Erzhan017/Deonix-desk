@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const scripts = ["app.js", "dashboard.js", "tempo.js"].map(name => fs.readFileSync(path.join(__dirname, "../src", name), "utf8"));
+const scripts = ["app.js", "viewer.js", "dashboard.js", "tempo.js"].map(name => fs.readFileSync(path.join(__dirname, "../src", name), "utf8"));
 
 function load() {
   const nodes = new Map();
@@ -288,4 +288,28 @@ test("в программе нет чужих данных", () => {
     .map(name => fs.readFileSync(path.join(__dirname, "../src", name), "utf8")).join("\n");
   const hosts = [...sources.matchAll(/https:\/\/([a-z0-9.-]+)/gi)].map(([, host]) => host.toLowerCase());
   for (const host of hosts) assert.match(host, /(^|\.)(example(\.com)?|a|b|user|localhost|team\.atlassian\.net)$/, host);
+});
+
+test("вид просмотра зависит от расширения файла", () => {
+  const { call } = load();
+  for (const [name, kind] of [
+    ["Скрин.PNG", "image"], ["a.b.pdf", "pdf"], ["отчёт.docx", "word"], ["план.xlsx", "table"],
+    ["выгрузка.csv", "csv"], ["server.log", "text"], ["запись.mp4", "video"],
+    ["слайды.pptx", undefined], ["pdf", undefined], ["архив.zip", undefined], ["a.pdf.exe", undefined],
+  ]) assert.equal(call("previewKind", name), kind, name);
+});
+
+test("CSV читается с разными разделителями и кавычками", () => {
+  const { call } = load();
+  const rows = text => JSON.parse(JSON.stringify(call("parseCsv", text).rows));
+  assert.deepEqual(rows('a;b\r\n1,5;"x;""y""\nz"\r\n'), [["a", "b"], ["1,5", 'x;"y"\nz']]);
+  assert.deepEqual(rows("a,b\n1,"), [["a", "b"], ["1", ""]]);
+  assert.deepEqual(rows(""), []);
+  assert.equal(call("parseCsv", "a\n".repeat(2000)).cut, false);
+  assert.equal(call("parseCsv", "a\n".repeat(2001)).cut, true);
+});
+
+test("столбцы таблицы подписаны как в Excel", () => {
+  const { call } = load();
+  assert.deepEqual([0, 25, 26, 51, 52, 701, 702].map(index => call("columnName", index)), ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
 });

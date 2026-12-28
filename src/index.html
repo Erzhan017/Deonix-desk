@@ -5,7 +5,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0c1a2e">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; img-src data: blob:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Deonix Desk</title>
 <style>
 * { box-sizing: border-box }
@@ -111,8 +111,8 @@ dialog[open] { display: flex }
 dialog { flex-direction: column }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 16px 12px 22px }
 .dialog-head h2 { margin: 0 }
-#operation-close { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: var(--raised); color: var(--muted) }
-#operation-close:hover:enabled { background: var(--line); color: var(--text) }
+#operation-close, #viewer-close { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: var(--raised); color: var(--muted) }
+#operation-close:hover:enabled, #viewer-close:hover:enabled { background: var(--line); color: var(--text) }
 #operation-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 4px 22px 22px }
 #operation-error { margin: 0; padding: 0 22px 18px }
 .search { margin: 0 0 12px }
@@ -236,8 +236,37 @@ dialog label { margin-top: 12px }
 #comment-list article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
 .file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
 .file-name { flex: 1 1 150px; overflow-wrap: anywhere }
-#operation-body img { max-width: 100%; max-height: 65vh; object-fit: contain }
-.attachment-text { white-space: pre-wrap; overflow-wrap: anywhere }
+#viewer { width: min(1280px, calc(100% - 30px)); height: calc(100vh - 40px); max-width: none; max-height: none }
+#viewer .dialog-head { flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 14px }
+#viewer .dialog-head > :first-child { flex: 1 1 220px; min-width: 0 }
+#viewer h2 { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#viewer-info { margin: 2px 0 0; font-size: 13px }
+#viewer .actions { margin: 0; align-items: center }
+#viewer .actions button:not(#viewer-close) { padding: 6px 12px; font-size: 14px }
+#viewer .square { width: 36px }
+#viewer-stage { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px; background: #131315; outline: none }
+#viewer-stage > * { margin: 0 auto }
+#viewer-stage.center { display: grid; align-content: safe center; justify-content: safe center }
+#viewer-stage img, #viewer-stage video { display: block; max-width: none }
+#viewer-stage video { max-width: 100%; max-height: calc(100vh - 150px) }
+/* Прозрачные картинки чаще рисуют для светлого фона. */
+#viewer-stage img { background: #fff }
+#viewer-stage pre { max-width: 120ch; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; tab-size: 4 }
+.viewer-note { max-width: 460px; text-align: center }
+.pdf-page { position: relative; margin-bottom: 14px !important; background: #fff; overflow: hidden }
+.pdf-page canvas { display: block; width: 100%; height: 100% }
+.pdf-text { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; -webkit-text-size-adjust: none; text-size-adjust: none; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)) }
+.pdf-text :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0 }
+.pdf-text > :not(.markedContent), .pdf-text .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)) }
+.pdf-text .markedContent { display: contents }
+.pdf-text ::selection { background: #2f6fe066 }
+.word-page { width: max-content; color: #000; color-scheme: light }
+.viewer-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px !important }
+.viewer-tabs button { padding: 5px 12px; font-size: 14px }
+#viewer-stage .grid-table { width: max-content; margin: 0; font-size: 13px; background: var(--card) }
+.grid-table th, .grid-table td { padding: 5px 9px; border: 1px solid var(--line); max-width: 420px; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: none }
+.grid-table th { position: static; background: var(--raised); text-align: center; font-weight: 400; font-size: 12px }
+.grid-table .number { text-align: right; white-space: nowrap }
 /* Появляется с задержкой, чтобы не мелькать, когда задача открывается быстро. */
 .busy { display: grid; justify-items: center; gap: 16px; margin: 0; padding: 56px 0; text-align: center; animation: appear .2s .35s backwards }
 .busy::before { content: ""; width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: spin .8s linear infinite }
@@ -512,6 +541,21 @@ form > details + button { margin-top: 20px }
   <div id="operation-body"></div>
   <p id="operation-error" class="error" role="alert" hidden></p>
 </dialog>
+<dialog id="viewer" aria-labelledby="viewer-title">
+  <div class="dialog-head">
+    <div><h2 id="viewer-title"></h2><p id="viewer-info" class="muted"></p></div>
+    <div class="actions">
+      <button id="viewer-prev" class="square" aria-label="Предыдущий файл" title="Предыдущий файл">‹</button>
+      <button id="viewer-next" class="square" aria-label="Следующий файл" title="Следующий файл">›</button>
+      <button id="viewer-out" class="square" aria-label="Уменьшить" title="Уменьшить">−</button>
+      <button id="viewer-in" class="square" aria-label="Увеличить" title="Увеличить">+</button>
+      <button id="viewer-save">Скачать</button>
+      <button id="viewer-outside">Открыть в программе</button>
+      <button id="viewer-close" aria-label="Закрыть" title="Закрыть"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+    </div>
+  </div>
+  <div id="viewer-stage" tabindex="0" autofocus></div>
+</dialog>
 <div id="menu" popover aria-label="Ещё"></div>
 <div id="periods" popover aria-label="Недавние табели">
   <h2>Недавние табели</h2>
@@ -521,6 +565,7 @@ form > details + button { margin-top: 20px }
 </div>
 <div id="toast" popover="manual" role="status"></div>
 <script>/* APP_SCRIPT */</script>
+<script>/* VIEWER_SCRIPT */</script>
 <script>/* DASHBOARD_SCRIPT */</script>
 <script>/* TEMPO_SCRIPT */</script>
 </body>

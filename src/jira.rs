@@ -1,5 +1,6 @@
 use crate::{
     store::{Appearance, Board, Store, Template, CAN_SAVE_TOKENS},
+    table,
     watch::{Notice, Notifier, Watcher},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -153,6 +154,15 @@ enum Action {
     },
     OpenAttachment {
         attachment: u64,
+    },
+    /// Таблица Excel или OpenDocument, разобранная для просмотра.
+    ReadTable {
+        attachment: u64,
+    },
+    /// Библиотека для просмотра файлов. Они большие, поэтому загружаются
+    /// в окно только тогда, когда понадобились.
+    ViewerPart {
+        name: String,
     },
     RememberDashboard {
         dashboard: String,
@@ -801,6 +811,7 @@ impl Session {
     fn execute(&mut self, action: Action) -> Result<Value, String> {
         let action = match action {
             Action::Servers => return Ok(self.servers()),
+            Action::ViewerPart { name } => return viewer_part(&name),
             Action::ForgetServer { server } => {
                 self.store.forget_server(&normalize_server(&server)?)?;
                 return Ok(self.servers());
@@ -1228,6 +1239,18 @@ impl Session {
                 }
                 Ok(json!({ "encoded": STANDARD.encode(bytes), "filename": item.filename }))
             }
+            Action::ReadTable { attachment } => {
+                let bytes = match self.prefetch.get(attachment) {
+                    Some((_, bytes)) => bytes,
+                    None => {
+                        let item: Attachment =
+                            self.client
+                                .get(&format!("attachment/{attachment}"), token, &[])?;
+                        self.client.attachment_bytes(&item, token, MAX_ATTACHMENT)?
+                    }
+                };
+                table::read(bytes)
+            }
             Action::LinkTypes => self.client.get("issueLinkType", token, &[]),
             Action::CreateLink {
                 key,
@@ -1311,6 +1334,23 @@ fn normalize_server(input: &str) -> Result<String, String> {
     url.set_query(None);
     url.set_fragment(None);
     Ok(url.into())
+}
+
+fn viewer_part(name: &str) -> Result<Value, String> {
+    let script = match name {
+        "pdf" => include_str!("vendor/pdf.min.mjs"),
+        "pdf-worker" => include_str!("vendor/pdf.worker.min.mjs"),
+        "jszip" => include_str!("vendor/jszip.min.js"),
+        "docx" => include_str!("vendor/docx-preview.min.js"),
+        "jbig2.wasm" => return Ok(json!(STANDARD.encode(include_bytes!("vendor/jbig2.wasm")))),
+        "openjpeg.wasm" => {
+            return Ok(json!(
+                STANDARD.encode(include_bytes!("vendor/openjpeg.wasm"))
+            ))
+        }
+        _ => return Err("Такой части просмотра нет.".into()),
+    };
+    Ok(json!(script))
 }
 
 fn viewable_extension(filename: &str) -> Option<String> {
