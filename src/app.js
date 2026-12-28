@@ -13,6 +13,7 @@ let listRequest = 0;
 const defaultFilters = () => ({ assignee: "mine", statuses: [], projects: [], priority: "" });
 let filterSettings = defaultFilters();
 let statusOptions = null;
+const projectNames = new Map();
 let sortMode = "";
 let servers = [];
 const commentDrafts = new Map();
@@ -178,6 +179,7 @@ el("logout").onclick = () => {
   currentPage = selected = null;
   shownKeys = "";
   statusOptions = null;
+  projectNames.clear();
   filterSettings = defaultFilters();
   el("filters").textContent = "Фильтры";
   sortMode = "";
@@ -425,14 +427,74 @@ function sortedQuery(jql, mode) {
   return (jql.trim() ? jql.trim() + " " : "") + "ORDER BY " + order;
 }
 
+/** Выбранные фильтры: подпись и те же фильтры без этого условия. */
+function activeFilters(filters) {
+  const without = (name, value) => ({ ...filters, [name]: filters[name].filter(item => item !== value) });
+  const chosen = [];
+  if (filters.assignee !== "any") {
+    chosen.push([filters.assignee === "mine" ? "Назначено мне" : "Без исполнителя", { ...filters, assignee: "any" }]);
+  }
+  for (const id of filters.statuses) {
+    chosen.push([statusOptions?.find(item => item.id === id)?.name ?? `Статус ${id}`, without("statuses", id)]);
+  }
+  for (const key of filters.projects) {
+    const name = projectNames.get(key);
+    chosen.push([name ? `${name} (${key})` : key, without("projects", key)]);
+  }
+  if (filters.priority) chosen.push([`Приоритет: ${filters.priority}`, { ...filters, priority: "" }]);
+  return chosen;
+}
+
+/** Рисует выбранные фильтры. Крестик передаёт в remove фильтры, которые останутся. */
+function showFilterChips(box, filters, remove) {
+  box.replaceChildren(...activeFilters(filters).map(([label, rest], index) => {
+    const chip = document.createElement("span");
+    chip.className = "filter-chip";
+    const text = document.createElement("span");
+    text.textContent = label;
+    const cross = button("", () => {
+      remove(rest);
+      // Нажатый крестик исчез, поэтому фокус переходит на соседний.
+      const others = box.querySelectorAll("button");
+      others[Math.min(index, others.length - 1)]?.focus();
+    });
+    cross.title = "Убрать фильтр";
+    cross.setAttribute("aria-label", `Убрать фильтр «${label}»`);
+    chip.append(text, cross);
+    return chip;
+  }));
+}
+
 el("filters").onclick = () => operation("Фильтры списка задач", async (run, active, fail) => {
   const checked = new Set(filterSettings.statuses);
   const checkedProjects = new Set(filterSettings.projects);
+  const chosen = () => ({
+    assignee: assignee.value, statuses: [...checked], projects: [...checkedProjects],
+    priority: priority.value.trim(),
+  });
+  const chips = document.createElement("div");
+  chips.className = "filter-chips";
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "Выбранные фильтры");
+  const removeFilter = rest => {
+    assignee.value = rest.assignee;
+    priority.value = rest.priority;
+    for (const [set, list, values] of [[checked, statusList, rest.statuses], [checkedProjects, projectList, rest.projects]]) {
+      set.clear();
+      for (const value of values) set.add(value);
+      for (const item of list.querySelectorAll("input")) item.checked = set.has(item.value);
+    }
+    showChosen();
+  };
+  const showChosen = () => {
+    // Строка меняет высоту, а галочки под курсором должны остаться на месте.
+    const top = form.getBoundingClientRect().top;
+    showFilterChips(chips, chosen(), removeFilter);
+    operationBody.scrollTop += form.getBoundingClientRect().top - top;
+  };
+  operationBody.append(chips);
   const { form, submit } = formWithSave(operationBody, "Применить", () => {
-    filterSettings = {
-      assignee: assignee.value, statuses: [...checked], projects: [...checkedProjects],
-      priority: priority.value.trim(),
-    };
+    filterSettings = chosen();
     dialog.close();
     setList("Задачи по фильтру", { jql: filterQuery(filterSettings) });
   }, fail);
@@ -473,8 +535,12 @@ el("filters").onclick = () => operation("Фильтры списка задач"
     for (const [key, name] of projects) {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
+      checkbox.value = key;
       checkbox.checked = checkedProjects.has(key);
-      checkbox.onchange = () => checkbox.checked ? checkedProjects.add(key) : checkedProjects.delete(key);
+      checkbox.onchange = () => {
+        if (checkbox.checked) checkedProjects.add(key); else checkedProjects.delete(key);
+        showChosen();
+      };
       control(projectList, `${name} (${key})`, checkbox);
     }
   }
@@ -482,11 +548,15 @@ el("filters").onclick = () => operation("Фильтры списка задач"
   projectField.append(button("Все проекты", () => {
     checkedProjects.clear();
     for (const item of projectList.querySelectorAll("input")) item.checked = false;
+    showChosen();
   }));
   const priority = control(form, "Название приоритета", document.createElement("input"));
   priority.maxLength = 100;
   priority.placeholder = "Любой приоритет";
   priority.value = filterSettings.priority;
+  assignee.onchange = priority.oninput = showChosen;
+  showChosen();
+  operationBody.scrollTop = 0;
   form.append(submit, button("Сбросить", () => {
     assignee.value = "mine";
     checked.clear();
@@ -496,7 +566,10 @@ el("filters").onclick = () => operation("Фильтры списка задач"
   }));
   run("projects").then(projects => {
     if (!active() || !Array.isArray(projects)) return;
-    showProjects(projects.filter(({ key, name }) => key && name).map(({ key, name }) => [key, name]));
+    const named = projects.filter(({ key, name }) => key && name).map(({ key, name }) => [key, name]);
+    for (const [key, name] of named) projectNames.set(key, name);
+    showProjects(named);
+    showChosen();
   }).catch(() => { if (active()) projectList.textContent = "Не удалось загрузить проекты."; });
   try {
     const statuses = statusOptions ?? await run("statuses");
@@ -508,8 +581,12 @@ el("filters").onclick = () => operation("Фильтры списка задач"
     for (const status of rows) {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
+      checkbox.value = status.id;
       checkbox.checked = checked.has(status.id);
-      checkbox.onchange = () => checkbox.checked ? checked.add(status.id) : checked.delete(status.id);
+      checkbox.onchange = () => {
+        if (checkbox.checked) checked.add(status.id); else checked.delete(status.id);
+        showChosen();
+      };
       control(statusList, status.name, checkbox);
     }
     if (!rows.length) statusList.textContent = "Jira не вернула список статусов.";

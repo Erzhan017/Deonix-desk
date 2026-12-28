@@ -71,6 +71,15 @@ legend { color: var(--muted); padding: 0 6px }
 fieldset .hint { margin: 0 0 8px; font-size: 13px }
 .status-options label { display: flex; align-items: center; gap: 7px; margin: 0; font-weight: normal }
 .status-options input { order: -1; flex: none; width: auto; margin: 4px 0 }
+/* В окне фильтров строка остаётся на виду при прокрутке. */
+.filter-chips { display: flex; flex-wrap: wrap; gap: 7px; position: sticky; top: -4px; z-index: 1; margin: 0 -22px; padding: 6px 22px 12px; max-height: 132px; overflow: auto; background: var(--card); border-bottom: 1px solid var(--line) }
+.filter-chips:empty { display: none }
+.filter-chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--button-line); border-radius: 999px; background: var(--button); color: #eaf1fb; font-size: 14px }
+.filter-chip > span { min-width: 0; padding: 4px 0 4px 12px; overflow-wrap: anywhere }
+.filter-chip button { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: 2px; padding: 0; border: 0; border-radius: 50%; background: none; color: #b9c8dd }
+.filter-chip button:hover:enabled { background: var(--tint-hover); color: #fff }
+.filter-chip button:focus-visible { outline-offset: -2px }
+.filter-chip button::before { content: ""; width: 10px; height: 10px; background: linear-gradient(currentColor, currentColor) center / 100% 1.6px no-repeat, linear-gradient(currentColor, currentColor) center / 1.6px 100% no-repeat; rotate: 45deg }
 #back-to-list { display: none }
 .pager { border-top: 1px solid var(--line); font-size: 13px }
 #tasks button { background: none; color: var(--text); border: 0; border-top: 1px solid var(--line); border-radius: 0; display: block; width: 100%; text-align: left; padding: 12px 14px; overflow-wrap: anywhere }

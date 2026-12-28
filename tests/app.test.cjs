@@ -37,6 +37,21 @@ function load() {
   return { call, sent, el: document.getElementById, run: code => vm.runInContext(code, context) };
 }
 
+test("крестик убирает только свой фильтр", () => {
+  const { call, run } = load();
+  run('statusOptions = [{ id: "3", name: "В процессе" }]; projectNames.set("DX", "Desk")');
+  const filters = { assignee: "mine", statuses: ["3", "4"], projects: ["DX"], priority: "High" };
+  const chips = JSON.parse(JSON.stringify(call("activeFilters", filters)));
+  assert.deepEqual(chips, [
+    ["Назначено мне", { ...filters, assignee: "any" }],
+    ["В процессе", { ...filters, statuses: ["4"] }],
+    ["Статус 4", { ...filters, statuses: ["3"] }],
+    ["Desk (DX)", { ...filters, projects: [] }],
+    ["Приоритет: High", { ...filters, priority: "" }],
+  ]);
+  assert.equal(call("activeFilters", { assignee: "any", statuses: [], projects: [], priority: "" }).length, 0);
+});
+
 test("фильтры по умолчанию не ограничивают проекты", () => {
   const { run } = load();
   assert.equal(run("filterQuery(filterSettings)"), run("defaultJql"));

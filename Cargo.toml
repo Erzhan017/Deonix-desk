@@ -1,6 +1,6 @@
 [package]
 name = "jira-desk"
-version = "0.12.0"
+version = "0.13.0"
 description = "Deonix Desk"
 edition = "2021"
 
