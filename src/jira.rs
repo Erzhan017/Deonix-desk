@@ -85,6 +85,12 @@ enum Action {
     AddComment {
         key: String,
         body: String,
+        /// Обязательное поле: без него комментарий не отправляется.
+        audience: Audience,
+    },
+    /// Роли и группы, которыми пользователь может ограничить комментарий.
+    CommentAudiences {
+        key: String,
     },
     Assign {
         key: String,
@@ -424,6 +430,131 @@ impl Report {
             }
         }
     }
+}
+
+/// Кто увидит комментарий. Роли и группы Jira принимает по названию.
+#[derive(Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+enum Audience {
+    All,
+    Role(String),
+    Group(String),
+}
+
+impl Audience {
+    fn visibility(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::All => None,
+            Self::Role(name) => Some(("role", name)),
+            Self::Group(name) => Some(("group", name)),
+        }
+    }
+}
+
+/// Отправляет комментарий и проверяет, что Jira сохранила выбранное ограничение.
+fn add_comment(
+    client: &Client,
+    token: &header::HeaderValue,
+    key: &str,
+    body: &str,
+    audience: &Audience,
+) -> Result<Value, String> {
+    let path = format!("{}/comment", issue_path(key)?);
+    let Some((kind, name)) = audience.visibility() else {
+        return client.write(
+            reqwest::Method::POST,
+            &path,
+            token,
+            json!({ "body": body }),
+        );
+    };
+    if name.trim().is_empty() {
+        return Err("Не выбрано, кто увидит комментарий. Он не отправлен.".into());
+    }
+    let comment = client.write(
+        reqwest::Method::POST,
+        &path,
+        token,
+        json!({ "body": body, "visibility": { "type": kind, "value": name } }),
+    )?;
+    let saved = &comment["visibility"];
+    if saved["type"] == kind && saved["value"].as_str().is_some_and(|value| same(value, name)) {
+        return Ok(comment);
+    }
+    let removed = comment["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .is_some_and(|id| {
+            let address = client.url(&format!("api/2/{path}/{id}"));
+            client.send(client.http.delete(address), token).is_ok()
+        });
+    Err(if removed {
+        format!("Jira не подтвердила ограничение «{name}», поэтому комментарий сразу удалён. Уведомления о нём могли уйти.")
+    } else {
+        format!("Jira не подтвердила ограничение «{name}». Комментарий мог остаться видимым всем: откройте задачу в Jira и проверьте его.")
+    })
+}
+
+fn same(left: &str, right: &str) -> bool {
+    left.to_lowercase() == right.to_lowercase()
+}
+
+fn comment_audiences(
+    client: &Client,
+    token: &header::HeaderValue,
+    key: &str,
+) -> Result<Value, String> {
+    issue_path(key)?;
+    let (project, _) = key.rsplit_once('-').ok_or("Неверный ключ задачи.")?;
+    let me: Value = client.get("myself", token, &[("expand", "groups")])?;
+    let mut groups: Vec<String> = me["groups"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|group| group["name"].as_str().map(str::to_owned))
+        .collect();
+    let all_groups = me["groups"]["size"].as_u64() == Some(groups.len() as u64);
+    let found: serde_json::Map<String, Value> =
+        client.get(&format!("project/{project}/role"), token, &[])?;
+    let mut roles: Vec<String> = found
+        .into_iter()
+        .filter(|(_, link)| {
+            let Some(id) = link
+                .as_str()
+                .and_then(|link| link.rsplit('/').next())
+                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            else {
+                return true;
+            };
+            // Состав роли виден не всем. Тогда роль остаётся в списке, а чужую Jira отклонит сама.
+            client
+                .get::<Value>(&format!("project/{project}/role/{id}"), token, &[])
+                .map_or(true, |role| may_belong(&role, &me, &groups, all_groups))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    roles.sort_by_key(|name| name.to_lowercase());
+    groups.sort_by_key(|name| name.to_lowercase());
+    Ok(json!({ "roles": roles, "groups": groups }))
+}
+
+/// Ложь, только если точно известно, что пользователя в роли нет.
+fn may_belong(role: &Value, me: &Value, groups: &[String], all_groups: bool) -> bool {
+    let Some(actors) = role["actors"].as_array() else {
+        return true;
+    };
+    actors.iter().any(|actor| {
+        let name = actor["name"].as_str().unwrap_or_default();
+        match actor["type"].as_str() {
+            Some("atlassian-user-role-actor") => ["name", "key"]
+                .iter()
+                .any(|field| me[field].as_str().is_some_and(|value| same(value, name))),
+            Some("atlassian-group-role-actor") => {
+                !all_groups || groups.iter().any(|group| same(group, name))
+            }
+            _ => true,
+        }
+    })
 }
 
 fn approval_path(user: &str, page: &str) -> Result<String, String> {
@@ -804,6 +935,11 @@ impl Session {
                 let user = self.user_key.clone();
                 thread::spawn(move || finish(report.load(&client, &token, last, &user)));
             }
+            (Action::CommentAudiences { key }, Some(token)) => {
+                let client = self.client.clone();
+                let token = token.clone();
+                thread::spawn(move || finish(comment_audiences(&client, &token, &key)));
+            }
             (action, _) => finish(self.execute(action)),
         }
     }
@@ -905,7 +1041,9 @@ impl Session {
                 self.store.set_home(&self.client.base, gadgets)?;
                 return Ok(Value::Null);
             }
-            Action::Report(_) => return Err("Сначала подключитесь к Jira.".into()),
+            Action::Report(_) | Action::CommentAudiences { .. } => {
+                return Err("Сначала подключитесь к Jira.".into())
+            }
             Action::FavoriteBoards => {
                 return Ok(json!(self.store.favorite_boards(&self.client.base)));
             }
@@ -1009,12 +1147,11 @@ impl Session {
                     ("orderBy", "-created"),
                 ],
             ),
-            Action::AddComment { key, body } => self.client.write(
-                reqwest::Method::POST,
-                &format!("{}/comment", issue_path(&key)?),
-                token,
-                json!({ "body": body }),
-            ),
+            Action::AddComment {
+                key,
+                body,
+                audience,
+            } => add_comment(&self.client, token, &key, &body, &audience),
             Action::Assign { key, name } => self.client.write(
                 reqwest::Method::PUT,
                 &format!("{}/assignee", issue_path(&key)?),
@@ -1577,6 +1714,89 @@ mod tests {
         assert_eq!(known["servers"][0]["url"], address);
         assert_eq!(known["servers"][0]["tokenSaved"], CAN_SAVE_TOKENS);
         assert!(!known.to_string().contains("fixture"));
+    }
+
+    fn comment(audience: Value) -> Result<Request, serde_json::Error> {
+        let mut request = json!({ "id": 1, "action": "add_comment", "key": "DX-1", "body": "Текст" });
+        if !audience.is_null() {
+            request["audience"] = audience;
+        }
+        serde_json::from_value(request)
+    }
+
+    fn send_comment(audience: Value, replies: Vec<(u16, &'static str)>) -> (Result<Value, String>, Vec<String>) {
+        let (client, token, server) = serve(replies);
+        let mut session = Session::new(client, Store::new(None), None);
+        session.token = Some(token);
+        let result = session.execute(comment(audience).unwrap().action);
+        (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn comment_without_a_chosen_audience_is_refused() {
+        assert!(comment(Value::Null).is_err());
+        assert!(comment(json!({ "type": "role" })).is_err());
+        assert!(comment(json!({ "type": "other", "value": "x" })).is_err());
+        assert!(comment(json!({ "type": "all" })).is_ok());
+    }
+
+    #[test]
+    fn comment_restriction_is_sent_and_confirmed() {
+        let sent = |request: &str| -> Value {
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        let (result, requests) = send_comment(
+            json!({ "type": "role", "value": "Agents" }),
+            vec![(201, r#"{"id":"7","visibility":{"type":"role","value":"Agents"}}"#)],
+        );
+        assert!(result.is_ok());
+        assert!(requests[0].starts_with("POST /rest/api/2/issue/DX-1/comment "));
+        assert_eq!(
+            sent(&requests[0]),
+            json!({ "body": "Текст", "visibility": { "type": "role", "value": "Agents" } })
+        );
+        let (result, requests) = send_comment(json!({ "type": "all" }), vec![(201, r#"{"id":"7"}"#)]);
+        assert!(result.is_ok());
+        assert_eq!(sent(&requests[0]), json!({ "body": "Текст" }));
+    }
+
+    #[test]
+    fn unconfirmed_restriction_removes_the_comment() {
+        let group = json!({ "type": "group", "value": "Internal" });
+        for reply in [
+            r#"{"id":"7"}"#,
+            r#"{"id":"7","visibility":{"type":"role","value":"Internal"}}"#,
+        ] {
+            let (result, requests) = send_comment(group.clone(), vec![(201, reply), (204, "")]);
+            assert!(result.unwrap_err().contains("удалён"));
+            assert!(requests[1].starts_with("DELETE /rest/api/2/issue/DX-1/comment/7 "));
+        }
+        let (result, _) = send_comment(group.clone(), vec![(201, r#"{"id":"7"}"#), (403, "")]);
+        assert!(result.unwrap_err().contains("мог остаться видимым всем"));
+        let refusal = r#"{"errorMessages":["Not a member"]}"#;
+        let (result, requests) = send_comment(group, vec![(400, refusal)]);
+        assert!(result.unwrap_err().contains("Not a member"));
+        assert_eq!(requests.len(), 1);
+    }
+
+    #[test]
+    fn only_own_roles_and_groups_are_offered() {
+        let (client, token, server) = serve(vec![
+            (200, r#"{"name":"me","key":"JIRAUSER1","groups":{"size":2,"items":[{"name":"support"},{"name":"Internal"}]}}"#),
+            (200, r#"{"Agents":"http://x/role/1","Closed":"http://x/role/4","Customers":"http://x/role/2","Internal":"http://x/role/3"}"#),
+            (200, r#"{"actors":[{"type":"atlassian-group-role-actor","name":"support"}]}"#),
+            (403, ""),
+            (200, r#"{"actors":[{"type":"atlassian-user-role-actor","name":"client"}]}"#),
+            (200, r#"{"actors":[{"type":"atlassian-user-role-actor","name":"me"}]}"#),
+        ]);
+        let list = comment_audiences(&client, &token, "DX-1").unwrap();
+        assert_eq!(
+            list,
+            json!({ "roles": ["Agents", "Closed", "Internal"], "groups": ["Internal", "support"] })
+        );
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("GET /rest/api/2/myself?expand=groups "));
+        assert!(requests[1].starts_with("GET /rest/api/2/project/DX/role "));
     }
 
     /// Отвечает заготовленными ответами и возвращает полученные запросы.

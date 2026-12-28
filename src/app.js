@@ -17,6 +17,11 @@ const projectNames = new Map();
 let sortMode = "";
 let servers = [];
 const commentDrafts = new Map();
+/** Выбранная видимость нового комментария по ключу задачи. */
+const commentAudience = new Map();
+/** Роли и группы по ключу проекта. */
+const audienceLists = new Map();
+const everyone = { type: "all" };
 let currentServer = "";
 // 3 — номер категории «Выполнено». Он одинаков во всех Jira и не зависит от языка и названий статусов.
 const unfinished = "statusCategory != 3";
@@ -203,6 +208,8 @@ el("logout").onclick = () => {
   status("detail-message", "Выберите задачу из списка.");
   resetComments();
   commentDrafts.clear();
+  commentAudience.clear();
+  audienceLists.clear();
   status("notice");
   request("disconnect");
   loadServers();
@@ -1076,7 +1083,14 @@ async function loadComments(key, start = 0) {
     when.className = "muted";
     when.textContent = item.created ? ` · ${formatDate(item.created)}` : "";
     if (item.updated && item.updated !== item.created) when.textContent += ` · изменён ${formatDate(item.updated)}`;
-    entry.append(author, when, document.createTextNode(`\n${item.body ?? ""}`));
+    entry.append(author, when);
+    if (item.visibility?.value) {
+      const limit = document.createElement("span");
+      limit.className = "audience";
+      limit.textContent = audienceName(item.visibility);
+      entry.append(" ", limit);
+    }
+    entry.append(document.createTextNode(`\n${item.body ?? ""}`));
     return entry;
   });
   if (start === 0) el("comment-list").replaceChildren(...entries);
@@ -1160,6 +1174,73 @@ const editTemplates = (index = null) => operation("Шаблоны ответа",
   name.focus();
 });
 
+const audienceName = ({ type, value }) => `${type === "group" ? "Группа" : "Роль"} ${value}`;
+
+async function loadAudiences(key) {
+  const project = key.slice(0, key.lastIndexOf("-"));
+  if (!audienceLists.has(project)) audienceLists.set(project, request("comment_audiences", { key }));
+  const list = audienceLists.get(project);
+  const reply = await list;
+  if (reply.error && audienceLists.get(project) === list) audienceLists.delete(project);
+  return reply;
+}
+
+/** Выбор того, кто увидит комментарий. Возвращает поле и функцию, которая читает выбор. */
+function audienceControl(form, key, changed) {
+  const field = control(form, "Кто увидит комментарий", document.createElement("select"));
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  const problem = document.createElement("p");
+  problem.className = "hint error";
+  const retry = button("Повторить", () => load());
+  form.append(hint, problem, retry);
+  const read = () => commentAudience.get(key) ?? everyone;
+  const option = (audience, label) => {
+    const item = document.createElement("option");
+    item.value = JSON.stringify(audience);
+    item.textContent = label;
+    return item;
+  };
+  const describe = () => {
+    const audience = read();
+    hint.textContent = audience.type === "all"
+      ? "Увидят все, у кого есть доступ к задаче, в том числе клиент."
+      : `Увидят только участники ${audience.type === "group" ? "группы" : "роли"} «${audience.value}».`;
+    hint.classList.toggle("limited", audience.type !== "all");
+    changed(audience);
+  };
+  const show = ({ roles = [], groups = [] } = {}) => {
+    const lists = [["role", "Проектные роли", [...roles]], ["group", "Группы", [...groups]]];
+    const chosen = read();
+    // Выбор не должен молча стать «Все», если список не загрузился.
+    const own = lists.find(([type]) => type === chosen.type)?.[2];
+    if (own && !own.includes(chosen.value)) own.push(chosen.value);
+    field.replaceChildren(option(everyone, "Все пользователи"), ...lists.filter(([, , names]) => names.length)
+      .map(([type, label, names]) => {
+        const part = document.createElement("optgroup");
+        part.label = label;
+        part.append(...names.map(value => option({ type, value }, value)));
+        return part;
+      }));
+    field.value = JSON.stringify(chosen);
+    describe();
+  };
+  const load = async () => {
+    problem.hidden = retry.hidden = true;
+    const { data, error } = await loadAudiences(key);
+    show(data ?? {});
+    problem.hidden = retry.hidden = !error;
+    problem.textContent = error ? `Роли и группы не загрузились. ${error}` : "";
+  };
+  field.onchange = () => {
+    commentAudience.set(key, JSON.parse(field.value));
+    describe();
+  };
+  show();
+  load();
+  return { field, read };
+}
+
 function commentForm(key) {
   const generation = issueRequest;
   const form = document.createElement("form");
@@ -1198,14 +1279,16 @@ function commentForm(key) {
   };
   const submit = document.createElement("button");
   submit.className = "primary";
-  submit.textContent = "Добавить комментарий";
+  const audience = audienceControl(form, key, ({ type, value }) => {
+    submit.textContent = type === "all" ? "Отправить всем" : `Отправить только для ${value}`;
+  });
   form.append(submit);
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || !body.value.trim()) return;
-    submit.disabled = body.disabled = true;
-    const { error } = await request("add_comment", { key, body: body.value });
-    submit.disabled = body.disabled = false;
+    submit.disabled = body.disabled = audience.field.disabled = true;
+    const { error } = await request("add_comment", { key, body: body.value, audience: audience.read() });
+    submit.disabled = body.disabled = audience.field.disabled = false;
     if (!error) commentDrafts.delete(key);
     if (generation !== issueRequest) return;
     if (error) {

@@ -11,10 +11,13 @@ const scripts = ["app.js", "viewer.js", "dashboard.js", "tempo.js"].map(name => 
 function load() {
   const nodes = new Map();
   const node = tag => ({
-    tagName: tag?.toUpperCase(), children: [], dataset: {}, value: "", textContent: "",
+    tagName: tag?.toUpperCase(), children: [], dataset: {}, style: {}, value: "", textContent: "",
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     addEventListener() {}, setAttribute() {}, focus() {}, close() {},
-    append(...items) { this.children.push(...items); },
+    append(...items) {
+      this.children.push(...items);
+      for (const item of items) if (typeof item === "object") item.parentElement = this;
+    },
     replaceChildren(...items) { this.children = items; },
   });
   const sent = [];
@@ -155,6 +158,47 @@ test("шаблон не стирает набранный текст", () => {
   assert.equal(call("withTemplate", "", first), first);
   assert.equal(call("withTemplate", first, second), second);
   assert.equal(call("withTemplate", "Мой текст\n", first), `Мой текст\n\n${first}`);
+});
+
+test("видимость комментария: выбор уходит в Jira и не сбрасывается на всех", async () => {
+  const { call, run, sent, el } = load();
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const answer = async (action, reply) => {
+    const { id } = sent.filter(item => item.action === action).at(-1);
+    run("window").receiveJira({ id, ...reply });
+    await settle();
+  };
+  const form = () => el("comment-form").children[0];
+  const part = tag => form().children.flatMap(item => [item, ...item.children]).filter(item => item.tagName === tag);
+  const audience = () => part("SELECT")[1];
+  const submit = () => part("BUTTON").at(-1);
+  const send = text => {
+    part("TEXTAREA")[0].value = text;
+    return form().onsubmit({ preventDefault() {} });
+  };
+
+  call("commentForm", "DX-1");
+  assert.equal(submit().textContent, "Отправить всем");
+  await answer("comment_audiences", { data: { roles: ["Agents", "Internal"], groups: ["Internal"] } });
+  assert.deepEqual(audience().children.slice(1).map(group => group.children.map(item => item.value)), [
+    ['{"type":"role","value":"Agents"}', '{"type":"role","value":"Internal"}'], ['{"type":"group","value":"Internal"}'],
+  ]);
+  audience().value = '{"type":"role","value":"Internal"}';
+  audience().onchange();
+  assert.equal(submit().textContent, "Отправить только для Internal");
+  send("Тест");
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).audience)), { type: "role", value: "Internal" });
+  await answer("add_comment", { error: "Jira отклонила запрос" });
+  assert.equal(submit().textContent, "Отправить только для Internal");
+
+  // Список не загрузился, но выбор остаётся прежним.
+  run("audienceLists.clear()");
+  call("commentForm", "DX-1");
+  await answer("comment_audiences", { error: "Нет сети" });
+  assert.equal(audience().value, '{"type":"role","value":"Internal"}');
+  assert.equal(submit().textContent, "Отправить только для Internal");
+  call("commentForm", "DX-2");
+  assert.equal(submit().textContent, "Отправить всем");
 });
 
 test("источник гаджета читается из любых настроек Jira", () => {
