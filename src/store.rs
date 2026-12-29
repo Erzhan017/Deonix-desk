@@ -61,6 +61,10 @@ pub struct Template {
     pub text: String,
 }
 
+fn starter_templates() -> Vec<Template> {
+    serde_json::from_str(include_str!("templates.json")).unwrap_or_default()
+}
+
 impl Default for Appearance {
     fn default() -> Self {
         Self {
@@ -161,12 +165,17 @@ impl Store {
     }
 
     /// Шаблоны лежат в отдельном файле, чтобы его можно было перенести на другой компьютер.
+    /// Пока файла нет, действуют начальные шаблоны из программы. Пустой список в файле
+    /// значит, что пользователь сам удалил все шаблоны.
     pub fn templates(&self) -> Vec<Template> {
-        self.dir
-            .as_ref()
-            .and_then(|dir| fs::read(dir.join("templates.json")).ok())
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default()
+        let Some(dir) = self.dir.as_ref() else {
+            return starter_templates();
+        };
+        match fs::read(dir.join("templates.json")) {
+            Ok(data) => serde_json::from_slice(&data).unwrap_or_default(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => starter_templates(),
+            Err(_) => Vec::new(),
+        }
     }
 
     pub fn set_templates(&self, templates: &[Template]) -> Result<(), String> {
@@ -472,17 +481,27 @@ mod tests {
     }
 
     #[test]
-    fn templates_start_empty_and_survive_restart() {
+    fn templates_start_from_the_program_and_survive_restart() {
         let dir = tempfile::tempdir().unwrap();
         let open = || Store::new(Some(dir.path().into()));
-        assert!(open().templates().is_empty());
+        let starter = open().templates();
+        assert_eq!(starter.len(), 6);
+        assert!(starter
+            .iter()
+            .all(|item| !item.name.is_empty() && !item.text.is_empty()));
+        // Просмотр ничего не записывает.
+        assert!(!dir.path().join("templates.json").exists());
         let template = Template {
             name: "Взято в работу".into(),
             text: "Добрый день!".into(),
         };
         open().set_templates(&[template.clone()]).unwrap();
         assert_eq!(open().templates(), [template]);
+        // Очищенный список остаётся пустым, начальные шаблоны не возвращаются.
         open().set_templates(&[]).unwrap();
+        assert!(open().templates().is_empty());
+        // Повреждённый файл тоже не подменяется начальными шаблонами.
+        fs::write(dir.path().join("templates.json"), b"{").unwrap();
         assert!(open().templates().is_empty());
     }
 

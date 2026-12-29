@@ -1,0 +1,26 @@
+[
+  {
+    "name": "DeoniX: взято в работу",
+    "text": "Добрый день!\n\nБлагодарим за обращение.\n\nВаша заявка была взята в работу специалистом технической поддержки DeoniX. При обновлении статуса или при необходимости дополнения информации, сообщим в ближайшее время.\n\nС Уважением,\n\nОтдел технической поддержки DeoniX"
+  },
+  {
+    "name": "DeoniX: завершено",
+    "text": "Добрый день,\n\nБлагодарим за обращение!\n\nСтатус Вашей заявки был изменен на Done и задача успешно завершена.\n\nПросьба пройти короткий опрос, который будет направлен вскоре по итогу закрытия. Это поможет нам провести качественную оценку работы специалиста технической поддержки и учесть Ваши пожелания в дальнейшем.\n\nС Уважением,\n\nОтдел технической поддержки DeoniX"
+  },
+  {
+    "name": "Kazdigital: взято в работу",
+    "text": "Добрый день!\n\nБлагодарим за обращение.\n\nВаша заявка была взята в работу специалистом технической поддержки Kazdigital. При обновлении статуса или при необходимости дополнения информации, сообщим в ближайшее время.\n\nС Уважением,\n\nОтдел технической поддержки Kazdigital"
+  },
+  {
+    "name": "Kazdigital: завершено",
+    "text": "Добрый день,\n\nБлагодарим за обращение!\n\nСтатус Вашей заявки был изменен на Done и задача успешно завершена.\n\nПросьба оценить работу технической поддержки в шкале до 5 баллов и оставить комментарий. Это поможет нам провести качественную оценку работы специалиста технической поддержки и учесть Ваши пожелания в дальнейшем.\n\nС Уважением,\n\nОтдел технической поддержки Kazdigital"
+  },
+  {
+    "name": "DeoniX, английский: взято в работу",
+    "text": "Good afternoon,\n\nThank you for reaching out.\n\nYour request has been assigned to a DeoniX technical support specialist. We will inform you promptly of any status updates or if additional information is required.\n\nSincerely,\n\nDeoniX Technical Support Department"
+  },
+  {
+    "name": "DeoniX, английский: завершено",
+    "text": "Good afternoon,\n\nThank you for your request!\n\nYour request status has been updated to Done, and the task has been successfully completed.\n\nPlease complete a short survey, which will be sent shortly after the issue is closed. This will help us thoroughly evaluate the technical support specialist's performance and take your feedback into account in the future.\n\nSincerely,\n\nDeoniX Technical Support Department"
+  }
+]
