@@ -1753,10 +1753,101 @@ const checkApi = () => operation("Доступ к API Jira", async (run, active)
   }
 });
 
+const checkUpdate = () => operation("Обновления", async (run, active, fail) => {
+  const line = (text, className = "") => {
+    const node = document.createElement("p");
+    node.className = className;
+    node.textContent = text;
+    return node;
+  };
+  const open = (action, args) => async () => {
+    status("operation-error");
+    try { await run(action, args); } catch (error) { fail(error); }
+  };
+  const allVersions = button("Все версии", open("open_releases"));
+  operationBody.append(line("Проверяем обновления…", "busy"));
+  let result;
+  try {
+    result = await run("check_update");
+  } catch (error) {
+    if (!active()) return;
+    operationBody.replaceChildren(line("Новую версию можно посмотреть и в браузере."), allVersions);
+    throw error;
+  }
+  if (!active()) return;
+  const { current, system, update, waiting } = result;
+  const nodes = [line(update ? `Вышла версия ${update.version}. У вас установлена ${current}.`
+    : waiting ? `У вас установлена версия ${current}.` : `У вас последняя версия, ${current}.`)];
+  if (waiting) nodes.push(line(`Версия ${waiting} уже вышла, но установщика ${system ? `для ${system}` : "для вашей системы"} в ней пока нет.`));
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  if (update) {
+    const state = line("");
+    const install = button("Установить", async () => {
+      install.disabled = true;
+      status("operation-error");
+      try { await run("install_update"); } catch (error) { install.disabled = false; fail(error); }
+    });
+    install.className = "primary";
+    const again = button("Скачать ещё раз", () => download());
+    const browser = button("Скачать в браузере", open("open_link", { url: update.url }));
+    const download = async () => {
+      install.hidden = again.hidden = browser.hidden = true;
+      status("operation-error");
+      state.className = "busy";
+      state.textContent = "Скачиваем обновление…";
+      try {
+        const ready = await run("download_update");
+        if (!active()) return;
+        state.textContent = `Версия ${ready.version} скачана. Установить сейчас? Deonix Desk закроется, ${system === "Mac"
+          ? "и откроется окно, где программу нужно перетащить в «Программы» с заменой."
+          : "и откроется установщик. Токены и настройки останутся."}`;
+        install.hidden = false;
+      } catch (error) {
+        state.textContent = "Обновление не скачано.";
+        again.hidden = browser.hidden = false;
+        fail(error);
+      } finally {
+        state.className = "";
+      }
+    };
+    nodes.push(state);
+    actions.append(install, again, browser);
+    download();
+  }
+  actions.append(allVersions);
+  nodes.push(actions);
+  for (const { version, text } of update?.notes ?? []) {
+    const title = document.createElement("h3");
+    title.className = "group";
+    title.textContent = `Что нового в ${version}`;
+    nodes.push(title, line(text || "Описания нет.", "release-notes"));
+  }
+  operationBody.replaceChildren(...nodes);
+});
+
+el("update-open").onclick = checkUpdate;
+
+/** Приходит при запуске и потом несколько раз в день, пока новая версия не установлена. */
+window.updateFound = version => {
+  el("update-text").textContent = `Вышла версия ${version}.`;
+  el("update-news").hidden = false;
+};
+
+/** Щелчок по уведомлению о новой версии. */
+window.openUpdate = () => {
+  // В открытом окне может быть недописанный текст.
+  if (dialog.open) return toast("Закройте это окно, чтобы посмотреть новую версию.");
+  viewer.close();
+  checkUpdate();
+};
+
 let canNotify = false;
 setUpMore(el("more"), () => [
   ...canNotify ? [["Уведомления", showNotifications]] : [],
   ["Проверить API", checkApi],
+  // На телефоне установщиков из релизов нет.
+  ...document.body.classList.contains("mobile-client") ? [] : [["Проверить обновления", checkUpdate]],
 ]);
 
 let toastTimer;

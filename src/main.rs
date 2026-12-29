@@ -1,8 +1,11 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
+mod install;
 mod jira;
 #[cfg(target_os = "macos")]
 mod menu_mac;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod news;
 mod store;
 mod table;
 #[cfg(target_os = "windows")]
@@ -10,6 +13,7 @@ mod toast;
 #[cfg(target_os = "macos")]
 #[path = "toast_mac.rs"]
 mod toast;
+mod update;
 mod watch;
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -84,6 +88,12 @@ enum AppEvent {
     /// Пользователь щёлкнул по уведомлению.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     Open(Option<String>),
+    /// На GitHub появилась версия новее установленной.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    UpdateFound(String),
+    /// Пользователь щёлкнул по уведомлению о новой версии.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    OpenUpdate,
     /// Файл сохраняется в «Загрузки» под этим именем.
     #[cfg(target_os = "macos")]
     Downloading(Option<String>),
@@ -96,8 +106,23 @@ enum AppEvent {
 fn notifier(
     proxy: tao::event_loop::EventLoopProxy<AppEvent>,
     dir: Option<&Path>,
+    http: reqwest::blocking::Client,
 ) -> Option<watch::Notifier> {
-    let toasts = toast::Toasts::new(dir);
+    let toasts = std::sync::Arc::new(toast::Toasts::new(dir));
+    let (found, opened, shared) = (proxy.clone(), proxy.clone(), toasts.clone());
+    news::start(
+        http,
+        dir.map(Path::to_path_buf),
+        move |version| {
+            let _ = found.send_event(AppEvent::UpdateFound(version.into()));
+        },
+        move |notice| {
+            let opened = opened.clone();
+            shared.show(&notice, move || {
+                let _ = opened.send_event(AppEvent::OpenUpdate);
+            })
+        },
+    );
     // Прокси нельзя использовать из нескольких потоков сразу, поэтому он под замком.
     let proxy = std::sync::Mutex::new(proxy);
     Some(std::sync::Arc::new(move |notice: watch::Notice| {
@@ -114,6 +139,7 @@ fn notifier(
 fn notifier(
     _: tao::event_loop::EventLoopProxy<AppEvent>,
     _: Option<&Path>,
+    _: reqwest::blocking::Client,
 ) -> Option<watch::Notifier> {
     None
 }
@@ -124,7 +150,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let (send, receive) = mpsc::channel::<jira::Request>();
     let client = jira::Client::new()?;
     let dir = data_dir();
-    let notify = notifier(events.create_proxy(), dir.as_deref());
+    let notify = notifier(events.create_proxy(), dir.as_deref(), client.http());
     thread::spawn(move || {
         let mut session = jira::Session::new(client, store::Store::new(dir), notify);
         for request in receive {
@@ -218,6 +244,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 if let Ok(json) = serde_json::to_string(&reply) {
                     let _ = view.evaluate_script(&format!("window.receiveJira({json})"));
                 }
+                if reply.installing() {
+                    *flow = ControlFlow::Exit;
+                }
             }
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             Event::UserEvent(AppEvent::Commented(key)) => {
@@ -228,6 +257,16 @@ fn run() -> Result<(), Box<dyn Error>> {
                 _window.set_minimized(false);
                 _window.set_focus();
                 let _ = view.evaluate_script(&format!("window.openIssue({})", json!(key)));
+            }
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            Event::UserEvent(AppEvent::UpdateFound(version)) => {
+                let _ = view.evaluate_script(&format!("window.updateFound({})", json!(version)));
+            }
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            Event::UserEvent(AppEvent::OpenUpdate) => {
+                _window.set_minimized(false);
+                _window.set_focus();
+                let _ = view.evaluate_script("window.openUpdate()");
             }
             #[cfg(target_os = "macos")]
             Event::UserEvent(AppEvent::Downloading(name)) => download = name,

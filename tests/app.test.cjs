@@ -437,3 +437,67 @@ test("блок вложений свёрнут у новой задачи и н�
   call("renderCardFiles", issue("DX-2"));
   assert.equal(el("card-files").open, false);
 });
+
+test("обновление предлагает установщик только для своей системы", async () => {
+  const check = async data => {
+    const { sent, el, run } = load();
+    run("dialog.showModal = () => { dialog.open = true }; checkUpdate()");
+    await new Promise(setImmediate);
+    const { id } = sent.find(({ action }) => action === "check_update");
+    run(`window.receiveJira(${JSON.stringify({ id, ...data })})`);
+    await new Promise(setImmediate);
+    const all = node => [node, ...(node.children ?? []).flatMap(all)];
+    const nodes = all(el("operation-body"));
+    return { sent, text: nodes.map(node => node.textContent).join("\n"), answer: async (action, data) => {
+      const { id } = sent.findLast(item => item.action === action);
+      run(`window.receiveJira(${JSON.stringify({ id, ...data })})`);
+      await new Promise(setImmediate);
+    }, find: text => nodes.find(node => node.textContent === text), state: () => nodes.map(node => node.textContent).join("\n"),
+    count: action => sent.filter(item => item.action === action).length };
+  };
+  const url = "https://github.com/o/r/releases/download/v2.0.0/D-x64.msi";
+  const update = { version: "2.0.0", url, notes: [{ version: "2.0.0", text: "Новая кнопка" }] };
+  const fresh = await check({ data: { current: "1.0.0", system: "Windows", update, waiting: null } });
+  assert.match(fresh.text, /Вышла версия 2\.0\.0[^]*Новая кнопка/);
+  // Скачивание начинается само, а установка только по кнопке.
+  assert.equal(fresh.count("download_update"), 1);
+  assert.equal(fresh.find("Установить").hidden, true);
+  await fresh.answer("download_update", { error: "Нет сети." });
+  assert.equal(fresh.find("Установить").hidden, true);
+  fresh.find("Скачать в браузере").onclick();
+  assert.equal(fresh.sent.at(-1).url, url);
+  fresh.find("Скачать ещё раз").onclick();
+  await fresh.answer("download_update", { data: { version: "2.0.0" } });
+  assert.match(fresh.state(), /Версия 2\.0\.0 скачана\. Установить сейчас\?/);
+  assert.equal(fresh.find("Установить").hidden, false);
+  assert.equal(fresh.count("install_update"), 0);
+  fresh.find("Установить").onclick();
+  assert.equal(fresh.count("install_update"), 1);
+
+  const latest = await check({ data: { current: "2.0.0", system: "Mac", update: null, waiting: null } });
+  assert.match(latest.text, /У вас последняя версия, 2\.0\.0/);
+  assert.equal(latest.count("download_update"), 0);
+
+  const foreign = await check({ data: { current: "1.0.0", system: "Windows", update: null, waiting: "2.0.0" } });
+  assert.match(foreign.text, /установщика для Windows в ней пока нет/);
+  assert.doesNotMatch(foreign.text, /последняя версия/);
+  assert.equal(foreign.count("download_update"), 0);
+
+  const offline = await check({ error: "Не удалось подключиться к GitHub." });
+  assert.match(offline.text, /Все версии/);
+});
+
+test("о новой версии сообщает строка вверху, а щелчок не закрывает начатое", async () => {
+  const { sent, el, run } = load();
+  el("update-news").hidden = true;
+  run('window.updateFound("2.0.0")');
+  assert.equal(el("update-news").hidden, false);
+  assert.match(el("update-text").textContent, /2\.0\.0/);
+  const checks = () => sent.filter(({ action }) => action === "check_update").length;
+  run("dialog.open = true; window.openUpdate()");
+  await new Promise(setImmediate);
+  assert.equal(checks(), 0);
+  run("dialog.open = false; dialog.showModal = () => { dialog.open = true }; window.openUpdate()");
+  await new Promise(setImmediate);
+  assert.equal(checks(), 1);
+});

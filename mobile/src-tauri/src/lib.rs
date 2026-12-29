@@ -1,9 +1,29 @@
+/// На телефоне обновления ставит магазин, а не сама программа.
+mod install {
+    use reqwest::blocking::Client;
+    use serde_json::Value;
+
+    #[derive(Clone, Default)]
+    pub struct Updates;
+
+    impl Updates {
+        pub fn download(&self, _: &Client) -> Result<Value, String> {
+            self.install()
+        }
+
+        pub fn install(&self) -> Result<Value, String> {
+            Err("На телефоне программа не обновляется сама.".into())
+        }
+    }
+}
 #[path = "../../../src/jira.rs"]
 mod jira;
 #[path = "../../../src/store.rs"]
 mod store;
 #[path = "../../../src/table.rs"]
 mod table;
+#[path = "../../../src/update.rs"]
+mod update;
 // На телефоне уведомлений пока нет, поэтому часть модуля не используется.
 #[allow(dead_code)]
 #[path = "../../../src/watch.rs"]

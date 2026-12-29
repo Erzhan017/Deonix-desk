@@ -12,7 +12,8 @@ sign() { if [ -n "${SIGN:-}" ]; then "$SIGN" "$1"; fi; }
 
 cargo build --release --locked --target x86_64-pc-windows-gnu --target-dir "$target"
 built=$target/x86_64-pc-windows-gnu/release
-loader=$(ls -t "$built"/build/webview2-com-sys-*/out/x64/WebView2Loader.dll | head -1)
+# Разные версии Cargo раскладывают эту папку по-разному.
+loader=$(find "$built/build" -path "*webview2-com-sys*/out/x64/WebView2Loader.dll" -exec ls -t {} + | head -1)
 mkdir -p dist/files
 cp "$built/jira-desk.exe" dist/files/DeonixDesk.exe
 cp "$loader" dist/files/WebView2Loader.dll
@@ -25,6 +26,7 @@ msibuild "dist/$msi" -i windows/dialogs/_ForceCodepage.idt
 set --
 for table in windows/dialogs/[A-Z]*.idt; do set -- "$@" -i "$table"; done
 while IFS= read -r query; do
+  query=$(printf '%s' "$query" | sed "s/[$]VERSION/$version/")
   case $query in ''|--*) ;; *) set -- "$@" -q "$query" ;; esac
 done < windows/dialogs/extra.sql
 msibuild "dist/$msi" "$@"

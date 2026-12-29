@@ -1,6 +1,7 @@
 use crate::{
+    install::Updates,
     store::{Appearance, Board, Store, Template, CAN_SAVE_TOKENS},
-    table,
+    table, update,
     watch::{Notice, Notifier, Watcher},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -166,6 +167,14 @@ enum Action {
     OpenLink {
         url: String,
     },
+    /// Ищет на GitHub версию новее установленной.
+    CheckUpdate,
+    /// Скачивает новую версию во временную папку.
+    DownloadUpdate,
+    /// Запускает скачанный установщик и закрывает программу.
+    InstallUpdate,
+    /// Открывает в браузере страницу со всеми версиями.
+    OpenReleases,
     /// Таблица Excel или OpenDocument, разобранная для просмотра.
     ReadTable {
         attachment: u64,
@@ -714,6 +723,16 @@ pub struct Reply {
     error: Option<String>,
 }
 
+impl Reply {
+    /// Запущен установщик новой версии, и программе пора закрыться.
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    pub fn installing(&self) -> bool {
+        self.data
+            .as_ref()
+            .is_some_and(|data| data["installing"] == true)
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: blocking::Client,
@@ -733,6 +752,12 @@ impl Client {
                 http,
                 base: String::new(),
             })
+    }
+
+    /// Общие настройки соединения, без адреса Jira и токена.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn http(&self) -> blocking::Client {
+        self.http.clone()
     }
 
     fn at(&self, base: &str) -> Self {
@@ -980,6 +1005,7 @@ pub struct Session {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     opened_files: Vec<tempfile::TempDir>,
     prefetch: Prefetch,
+    updates: Updates,
     account: String,
     /// Ключ пользователя: Tempo различает людей по нему, а не по логину.
     user_key: String,
@@ -997,6 +1023,7 @@ impl Session {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             opened_files: Vec::new(),
             prefetch,
+            updates: Updates::default(),
             account: String::new(),
             user_key: String::new(),
             notify,
@@ -1053,6 +1080,20 @@ impl Session {
                 let token = token.clone();
                 thread::spawn(move || finish(comment_audiences(&client, &token, &key)));
             }
+            // Работает и без подключения к Jira. Её токен на GitHub не передаётся.
+            (Action::CheckUpdate, _) => {
+                let http = self.client.http.clone();
+                thread::spawn(move || finish(update::check(&http)));
+            }
+            (Action::DownloadUpdate, _) => {
+                let http = self.client.http.clone();
+                let updates = self.updates.clone();
+                thread::spawn(move || finish(updates.download(&http)));
+            }
+            (Action::InstallUpdate, _) => {
+                let updates = self.updates.clone();
+                thread::spawn(move || finish(updates.install()));
+            }
             // Картинок в комментариях бывает много, и остальные действия их не ждут.
             (Action::Download { attachment }, Some(token)) => {
                 let cached = self.prefetch.get(attachment);
@@ -1082,6 +1123,11 @@ impl Session {
                 return open::that_detached(&page)
                     .map(|()| Value::Null)
                     .map_err(|_| format!("Не удалось открыть браузер. Адрес страницы: {page}"));
+            }
+            Action::OpenReleases => {
+                return self.execute(Action::OpenLink {
+                    url: update::PAGE.into(),
+                })
             }
             Action::OpenLink { url } => {
                 let page = web_link(&url)?;

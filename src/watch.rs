@@ -146,7 +146,7 @@ fn grouped(mut notices: Vec<Notice>) -> Vec<Notice> {
     notices
 }
 
-fn shorten(text: &str, limit: usize) -> String {
+pub fn shorten(text: &str, limit: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() <= limit {
         return text;

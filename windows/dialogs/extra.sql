@@ -15,3 +15,6 @@ INSERT INTO `InstallUISequence` (`Action`, `Condition`, `Sequence`) VALUES ('Can
 INSERT INTO `InstallUISequence` (`Action`, `Condition`, `Sequence`) VALUES ('FailDlg', '', -3)
 -- Токены стираются при новой установке и при удалении. 3 означает «в обоих случаях».
 INSERT INTO `RemoveFile` (`FileKey`, `Component_`, `FileName`, `DirProperty`, `InstallMode`) VALUES ('Tokens', 'Program', 'tokens.dat', 'TOKENSDIR', 3)
+-- Сборка с тем же номером версии тоже заменяет установленную (512 = верхняя граница включительно).
+DELETE FROM `Upgrade` WHERE `ActionProperty` = 'WIX_UPGRADE_DETECTED'
+INSERT INTO `Upgrade` (`UpgradeCode`, `VersionMax`, `Attributes`, `ActionProperty`) VALUES ('{16C7EE0B-B8AC-40ED-A485-A56A5A0A4D00}', '$VERSION', 513, 'WIX_UPGRADE_DETECTED')

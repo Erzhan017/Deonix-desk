@@ -57,6 +57,8 @@ details li button { display: block; margin-top: 7px }
 .check input { width: auto; margin: 0 }
 #card-files, #card-comments { margin-top: 24px }
 #comment-form form { margin-bottom: 18px }
+#update-news { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 18px; margin: 0 0 18px }
+.release-notes { white-space: pre-wrap; overflow-wrap: anywhere }
 .manage-templates { margin: 0 0 14px; padding: 7px 13px; font-size: 14px }
 #more-comments { margin-top: 10px }
 #comment-form .hint { margin: -4px 0 14px; font-size: 13px }
@@ -454,6 +456,7 @@ form > details + button { margin-top: 20px }
   <button id="appearance">Оформление</button>
 </header>
 <main>
+  <div class="card" id="update-news" role="status" hidden><span id="update-text"></span><button id="update-open" class="primary">Что нового</button></div>
   <section class="login card" id="login">
     <h1>Подключение к Jira</h1>
     <form id="connect" autocomplete="off">
