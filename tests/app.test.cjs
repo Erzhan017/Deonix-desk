@@ -364,6 +364,29 @@ test("выпадающие списки видны и в Safari", () => {
   assert.match(html, /select:open::picker\(select\) \{ opacity: 1/);
 });
 
+test("поиск в фильтрах оставляет подходящие и отмеченные пункты", () => {
+  const { call } = load();
+  const item = (textContent, checked = false) => ({ textContent, hidden: false, querySelector: () => ({ checked }) });
+  const rows = [item("На согласовании"), item("Учёт (DX)"), item("Best Case", true)];
+  const list = { style: {}, offsetHeight: 200, querySelectorAll: () => rows };
+  const { input, nothing } = call("optionSearch", list, "Найти статус");
+  const search = text => {
+    input.value = text;
+    input.oninput();
+    return rows.map(({ hidden }) => !hidden);
+  };
+  assert.deepEqual(search("СОГЛАС"), [true, false, true]);
+  assert.deepEqual(search("dx учет"), [false, true, true]);
+  assert.equal(nothing.hidden, true);
+  assert.deepEqual(search("нет такого"), [false, false, true]);
+  assert.equal(nothing.hidden, false);
+  assert.deepEqual(search(""), [true, true, true]);
+  assert.equal(nothing.hidden, true);
+  let stopped = false;
+  input.onkeydown({ key: "Enter", preventDefault: () => { stopped = true; } });
+  assert.ok(stopped);
+});
+
 test("в программе нет чужих данных", () => {
   const { run } = load();
   assert.equal(run("servers.length + commentTemplates.length + homeGadgets.length"), 0);

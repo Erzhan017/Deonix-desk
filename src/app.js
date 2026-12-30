@@ -528,14 +528,16 @@ el("filters").onclick = () => operation("Фильтры списка задач"
   const statusHint = document.createElement("p");
   statusHint.className = "hint";
   statusHint.textContent = "Если ничего не отмечено, выполненные задачи скрыты.";
-  statusField.append(legend, statusHint, statusList);
+  const statusSearch = optionSearch(statusList, "Найти статус");
+  statusField.append(legend, statusHint, statusSearch.input, statusSearch.nothing, statusList);
   form.append(statusField);
   const projectField = document.createElement("fieldset");
   const projectLegend = document.createElement("legend");
   projectLegend.textContent = "Проекты";
   const projectList = document.createElement("div");
   projectList.className = "status-options";
-  projectField.append(projectLegend, projectList);
+  const projectSearch = optionSearch(projectList, "Найти проект по названию или ключу");
+  projectField.append(projectLegend, projectSearch.input, projectSearch.nothing, projectList);
   form.append(projectField);
   function showProjects(projects) {
     projectList.replaceChildren();
@@ -550,6 +552,7 @@ el("filters").onclick = () => operation("Фильтры списка задач"
       };
       control(projectList, `${name} (${key})`, checkbox);
     }
+    projectSearch.apply();
   }
   projectList.textContent = "Загрузка проектов…";
   projectField.append(button("Все проекты", () => {
@@ -596,7 +599,8 @@ el("filters").onclick = () => operation("Фильтры списка задач"
       };
       control(statusList, status.name, checkbox);
     }
-    if (!rows.length) statusList.textContent = "Jira не вернула список статусов.";
+    if (rows.length) statusSearch.apply();
+    else statusList.textContent = "Jira не вернула список статусов.";
   } catch (error) {
     statusList.textContent = "Не удалось загрузить статусы.";
     fail(error);
@@ -669,6 +673,44 @@ function operation(title, render) {
   };
   const fail = error => { if (active()) status("operation-error", error.message, true); };
   Promise.resolve().then(() => render(run, active, fail)).catch(fail);
+}
+
+const searchWords = text => text.toLowerCase().replaceAll("ё", "е").split(/\s+/).filter(Boolean);
+
+function matchesWords(text, words) {
+  const plain = text.toLowerCase().replaceAll("ё", "е");
+  return words.every(word => plain.includes(word));
+}
+
+/** Поле, которое оставляет в списке галочек подходящие пункты. Отмеченные видны всегда. */
+function optionSearch(list, label) {
+  const input = document.createElement("input");
+  input.type = "search";
+  input.className = "option-search";
+  input.placeholder = label;
+  input.setAttribute("aria-label", label);
+  const nothing = document.createElement("p");
+  nothing.className = "hint";
+  nothing.textContent = "Ничего не найдено.";
+  nothing.hidden = true;
+  const apply = () => {
+    const words = searchWords(input.value);
+    // Высота списка при вводе не меняется, иначе прыгало бы всё окно.
+    if (words.length && !list.style.minHeight) list.style.minHeight = `${list.offsetHeight}px`;
+    if (!words.length) list.style.minHeight = "";
+    let found = 0;
+    for (const item of list.querySelectorAll("label")) {
+      const suits = matchesWords(item.textContent, words);
+      item.hidden = !suits && !item.querySelector("input").checked;
+      if (suits) found++;
+    }
+    nothing.hidden = !words.length || found > 0;
+    list.scrollTop = 0;
+  };
+  input.oninput = apply;
+  // Enter в этом поле не должен применять фильтры и закрывать окно.
+  input.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
+  return { input, nothing, apply };
 }
 
 function control(parent, label, node) {
