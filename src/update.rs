@@ -48,6 +48,8 @@ pub struct Offer {
     pub url: String,
     pub size: u64,
     pub digest: Option<String>,
+    /// Адрес файла с подписью автора, она нужна только в Windows.
+    pub signature: Option<String>,
 }
 
 pub fn check(http: &blocking::Client) -> Result<Value, String> {
@@ -64,6 +66,7 @@ pub fn offer(http: &blocking::Client) -> Result<Option<Offer>, String> {
         url: asset.browser_download_url.clone(),
         size: asset.size,
         digest: asset.digest.clone(),
+        signature: signature(&newer, asset),
     }))
 }
 
@@ -147,6 +150,19 @@ fn installer<'a>(release: &'a Release, ending: &str) -> Option<&'a Asset> {
             && Url::parse(&asset.browser_download_url)
                 .is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("github.com"))
     })
+}
+
+/// Подпись лежит рядом с установщиком и называется так же, но с «.sig» на конце.
+fn signature(newer: &[(Version, &Release)], installer: &Asset) -> Option<String> {
+    let name = format!("{}.sig", installer.name);
+    newer
+        .iter()
+        .find(|(_, release)| release.assets.iter().any(|asset| std::ptr::eq(asset, installer)))?
+        .1
+        .assets
+        .iter()
+        .find(|asset| asset.name == name)
+        .map(|asset| asset.browser_download_url.clone())
 }
 
 /// Понимает «v0.18.0» и «0.18». Остальные метки не считаются версиями.
@@ -244,6 +260,21 @@ mod tests {
             "D-0.18.0.dmg"
         );
         assert_eq!(found(releases, "0.17.0", None)["update"], Value::Null);
+    }
+
+    #[test]
+    fn signature_belongs_to_the_same_release() {
+        let files = ["D-0.19.0-x64.msi"];
+        let old = ["D-0.18.0-x64.msi", "D-0.18.0-x64.msi.sig"];
+        let releases: Vec<Release> =
+            serde_json::from_value(json!([release("v0.19.0", &files), release("v0.18.0", &old)]))
+                .unwrap();
+        let find = |releases: &[Release]| {
+            let newer = newer(releases, "0.17.0");
+            signature(&newer, newest(&newer, "-x64.msi").unwrap().1)
+        };
+        assert_eq!(find(&releases), None);
+        assert!(find(&releases[1..]).unwrap().ends_with("/v0.18.0/D-0.18.0-x64.msi.sig"));
     }
 
     #[test]

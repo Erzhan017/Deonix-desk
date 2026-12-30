@@ -1,6 +1,6 @@
 [package]
 name = "jira-desk"
-version = "0.20.0"
+version = "0.20.1"
 description = "Deonix Desk"
 edition = "2021"
 
@@ -17,7 +17,7 @@ serde_json = "1"
 calamine = "0.41"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 windows = { version = "0.61", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

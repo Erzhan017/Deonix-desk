@@ -1,9 +1,11 @@
 use crate::{
     install::Updates,
     store::{Appearance, Board, Store, Template, CAN_SAVE_TOKENS},
-    table, update,
+    update,
     watch::{Notice, Notifier, Watcher},
 };
+#[cfg(not(target_os = "windows"))]
+use crate::table;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{blocking, header, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -1549,6 +1551,9 @@ impl Session {
                 let file = folder.path().join(format!("attachment.{extension}"));
                 std::fs::write(&file, bytes)
                     .map_err(|_| "Не удалось сохранить временную копию.")?;
+                #[cfg(target_os = "windows")]
+                crate::guard::mark_from_internet(&file)
+                    .map_err(|_| "Не удалось безопасно подготовить файл. Используйте скачивание.")?;
                 open::that_detached(&file)
                     .map_err(|_| "Не удалось запустить программу для этого типа файла.")?;
                 self.opened_files.push(folder);
@@ -1564,6 +1569,9 @@ impl Session {
                         self.client.attachment_bytes(&item, token, MAX_ATTACHMENT)?
                     }
                 };
+                #[cfg(target_os = "windows")]
+                return crate::guard::read_table(bytes);
+                #[cfg(not(target_os = "windows"))]
                 table::read(bytes)
             }
             Action::LinkTypes => self.client.get("issueLinkType", token, &[]),

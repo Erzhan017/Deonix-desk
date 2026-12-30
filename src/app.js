@@ -1805,7 +1805,9 @@ const checkUpdate = () => operation("Обновления", async (run, active, 
         install.hidden = false;
       } catch (error) {
         state.textContent = "Обновление не скачано.";
-        again.hidden = browser.hidden = false;
+        again.hidden = false;
+        // Файл без подписи автора может быть подделкой.
+        browser.hidden = error.message.startsWith("Подпись обновления");
         fail(error);
       } finally {
         state.className = "";

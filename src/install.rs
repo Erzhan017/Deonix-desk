@@ -2,6 +2,7 @@
 //! Адрес файла берётся только из списка релизов, окно программы его не передаёт.
 
 use crate::update::{self, Offer};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{blocking, header, Url};
 use serde_json::{json, Value};
 use std::{
@@ -13,6 +14,11 @@ use std::{
 
 /// Установщик занимает около 9 МБ, намного больший файл им не является.
 const MAX_SIZE: u64 = 200 * 1024 * 1024;
+const TOO_BIG: &str = "Файл обновления слишком большой. Скачайте его в браузере.";
+/// По началу этого текста окно понимает, что предлагать скачивание в браузере нельзя.
+const UNSIGNED: &str = "Подпись обновления не подтверждена, поэтому оно не установлено. Не скачивайте этот файл и сообщите автору программы.";
+/// Открытый ключ автора. Закрытый хранится только на его компьютере.
+const KEY: &str = include_str!("../windows/update-key.hex");
 
 struct Ready {
     version: String,
@@ -31,7 +37,11 @@ impl Updates {
             .as_ref()
             .is_some_and(|ready| ready.version == offer.version && ready.file.is_file());
         if !have {
-            let file = save(&offer, &fetch(http, &offer, from_github)?)?;
+            let bytes = fetch(http, &offer, from_github)?;
+            if cfg!(target_os = "windows") {
+                check_signature(http, &offer, &bytes, from_github, KEY)?;
+            }
+            let file = save(&offer, &bytes)?;
             *ready = Some(Ready {
                 version: offer.version.clone(),
                 file,
@@ -87,10 +97,63 @@ fn fetch(
         .and_then(|digest| digest.strip_prefix("sha256:"))
         .ok_or("GitHub не прислал контрольную сумму файла, поэтому его нельзя проверить. Скачайте его в браузере.")?;
     if offer.size > MAX_SIZE {
-        return Err("Файл обновления слишком большой. Скачайте его в браузере.".into());
+        return Err(TOO_BIG.into());
     }
+    let bytes = load(http, &offer.url, trusted)?;
+    if !sum(&bytes).eq_ignore_ascii_case(digest) {
+        return Err("Скачанный файл не совпал с контрольной суммой GitHub, поэтому он удалён. Попробуйте ещё раз.".into());
+    }
+    Ok(bytes)
+}
+
+fn sum(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Сумму присылает тот же GitHub, поэтому она не защищает от взлома учётной записи.
+/// Подпись сделана ключом, которого на GitHub нет.
+fn check_signature(
+    http: &blocking::Client,
+    offer: &Offer,
+    bytes: &[u8],
+    trusted: fn(&Url) -> bool,
+    key: &str,
+) -> Result<(), String> {
+    let address = offer.signature.as_deref().ok_or(UNSIGNED)?;
+    let signature = load(http, address, trusted)?;
+    // Номер версии подписан вместе с файлом, иначе старый установщик можно выдать за новый.
+    let message = format!("DeonixDesk-{}-x64.msi sha256:{}", offer.version, sum(bytes));
+    verified(&message, &signature, key)
+        .then_some(())
+        .ok_or_else(|| UNSIGNED.into())
+}
+
+fn verified(message: &str, signature: &[u8], key: &str) -> bool {
+    let key: Option<Vec<u8>> = key
+        .trim()
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect();
+    let (Some(n), Ok(signature)) = (key, STANDARD.decode(signature.trim_ascii())) else {
+        return false;
+    };
+    ring::signature::RsaPublicKeyComponents { n, e: vec![1, 0, 1] }
+        .verify(
+            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+            message.as_bytes(),
+            &signature,
+        )
+        .is_ok()
+}
+
+fn load(http: &blocking::Client, address: &str, trusted: fn(&Url) -> bool) -> Result<Vec<u8>, String> {
     let failed = "Не удалось скачать обновление. Проверьте интернет и попробуйте ещё раз.";
-    let mut url = Url::parse(&offer.url).map_err(|_| failed)?;
+    let mut url = Url::parse(address).map_err(|_| failed)?;
     for _ in 0..5 {
         if !trusted(&url) {
             return Err("GitHub направил на незнакомый сайт, поэтому файл не скачан.".into());
@@ -115,17 +178,9 @@ fn fetch(
             ));
         }
         if response.content_length().is_some_and(|size| size > MAX_SIZE) {
-            return Err("Файл обновления слишком большой. Скачайте его в браузере.".into());
+            return Err(TOO_BIG.into());
         }
         let bytes = response.bytes().map_err(|_| failed)?;
-        let sum: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
-            .as_ref()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        if !sum.eq_ignore_ascii_case(digest) {
-            return Err("Скачанный файл не совпал с контрольной суммой GitHub, поэтому он удалён. Попробуйте ещё раз.".into());
-        }
         return Ok(bytes.to_vec());
     }
     Err(failed.into())
@@ -165,6 +220,7 @@ mod tests {
             url,
             size: 9,
             digest: digest.map(str::to_owned),
+            signature: None,
         }
     }
 
@@ -196,6 +252,46 @@ mod tests {
         assert!(get(vec![], None, |_| true).unwrap_err().contains("контрольную сумму"));
         assert!(get(vec![MOVED], Some(SUM), |url| url.path() == "/file").unwrap_err().contains("незнакомый"));
         assert!(get(vec!["404 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"], Some(SUM), |_| true).unwrap_err().contains("404"));
+    }
+
+    /// Ключ и подпись только для проверок, выпуски подписаны другим ключом.
+    const TEST_KEY: &str = include_str!("../tests/files/test-key.hex");
+    const TEST_SIGNATURE: &str = include_str!("../tests/files/test.sig");
+
+    #[test]
+    fn signature_covers_the_version_and_the_file() {
+        let message = format!("DeonixDesk-9.0.0-x64.msi {SUM}");
+        let check = |message: &str, key| verified(message, TEST_SIGNATURE.as_bytes(), key);
+        assert!(check(&message, TEST_KEY));
+        assert!(!check(&message.replace("9.0.0", "9.0.1"), TEST_KEY));
+        assert!(!check(&message.replace("9c0d", "9c0e"), TEST_KEY));
+        assert!(!check(&message, ""));
+        assert!(!check(&message, &TEST_KEY.replacen('a', "b", 1)));
+        assert!(!verified(&message, b"not base64", TEST_KEY));
+    }
+
+    #[test]
+    fn installer_without_a_signature_is_refused() {
+        let http = blocking::Client::new();
+        let serve = |body: &'static str| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("http://{}/file.sig", listener.local_addr().unwrap());
+            thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+            address
+        };
+        let mut found = offer(String::new(), None);
+        let check = |found: &Offer, bytes: &[u8]| {
+            check_signature(&http, found, bytes, |_| true, TEST_KEY)
+        };
+        assert_eq!(check(&found, b"installer"), Err(UNSIGNED.into()));
+        found.signature = Some(serve(TEST_SIGNATURE));
+        assert_eq!(check(&found, b"installer"), Ok(()));
+        found.signature = Some(serve(TEST_SIGNATURE));
+        assert_eq!(check(&found, b"another file"), Err(UNSIGNED.into()));
     }
 
     #[test]

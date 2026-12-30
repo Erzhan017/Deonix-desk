@@ -29,6 +29,16 @@ mod update;
 #[path = "../../../src/watch.rs"]
 mod watch;
 
+/// Настольная защита Windows сюда не входит: у оболочки Tauri другой запуск.
+#[cfg(target_os = "windows")]
+mod guard {
+    pub use crate::table::read as read_table;
+
+    pub fn mark_from_internet(_: &std::path::Path) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 use std::{sync::mpsc, thread};
 use tauri::{Manager, State};
 use tokio::sync::oneshot;

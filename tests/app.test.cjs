@@ -466,6 +466,11 @@ test("обновление предлагает установщик тольк�
   assert.equal(fresh.find("Установить").hidden, true);
   fresh.find("Скачать в браузере").onclick();
   assert.equal(fresh.sent.at(-1).url, url);
+  // Файл без подписи автора в браузере скачивать не предлагаем.
+  fresh.find("Скачать ещё раз").onclick();
+  await fresh.answer("download_update", { error: "Подпись обновления не подтверждена." });
+  assert.equal(fresh.find("Скачать в браузере").hidden, true);
+  assert.equal(fresh.find("Установить").hidden, true);
   fresh.find("Скачать ещё раз").onclick();
   await fresh.answer("download_update", { data: { version: "2.0.0" } });
   assert.match(fresh.state(), /Версия 2\.0\.0 скачана\. Установить сейчас\?/);

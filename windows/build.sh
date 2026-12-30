@@ -8,6 +8,8 @@ set -eu
 cd "$(dirname "$0")/.."
 target=${CARGO_TARGET_DIR:-target}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Без ключа программа отклоняла бы все следующие обновления.
+[ -s windows/update-key.hex ] || { echo "Нет открытого ключа windows/update-key.hex" >&2; exit 1; }
 sign() { if [ -n "${SIGN:-}" ]; then "$SIGN" "$1"; fi; }
 
 cargo build --release --locked --target x86_64-pc-windows-gnu --target-dir "$target"

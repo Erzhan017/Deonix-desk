@@ -1,5 +1,7 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
+#[cfg(target_os = "windows")]
+mod guard;
 mod install;
 mod jira;
 #[cfg(target_os = "macos")]
@@ -33,6 +35,14 @@ use tao::{
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        if guard::is_table_reader() {
+            std::process::exit(guard::table_reader().is_err().into());
+        }
+        // Копии вложений могли остаться после сбоя или от прежней версии.
+        guard::sweep();
+    }
     if let Err(error) = run() {
         eprintln!("Deonix Desk: {error}");
         #[cfg(target_os = "windows")]
@@ -287,6 +297,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             } => {
                 *flow = ControlFlow::Exit;
             }
+            #[cfg(target_os = "windows")]
+            Event::LoopDestroyed => guard::sweep(),
             _ => {}
         }
     });
